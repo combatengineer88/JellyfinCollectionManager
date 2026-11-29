@@ -6,3 +6,14 @@ publish/
 connection.json
 *credentials*.json
 *keys*.json
+
+*.key
+*.pfx
+*.p12
+.env
+.env.*
+*.secrets.json
+appsettings.Local.json
+artwork/
+backups/
+*.log
