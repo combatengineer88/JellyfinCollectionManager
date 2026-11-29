@@ -18,6 +18,8 @@ internal sealed class CollectionWindow : W.Window {
  bool busy;
  readonly global::Updater updater=new();
  bool installing;
+ Func<bool>? draftChanged;
+ string serverId="";
  int generation;
  static M.Brush Brush(string hex)=>(M.Brush)new M.BrushConverter().ConvertFromString(hex)!;
  static string S(JsonNode n,string key)=>JellyfinService.S(n,key);
@@ -43,7 +45,7 @@ internal sealed class CollectionWindow : W.Window {
  search.TextChanged+=(_,_)=>RenderCards();
  Loaded+=async (_,_)=>await Run(async()=>{var c=JellyfinService.LoadConnection();if(c.Key.Length==0){Settings();return;}await Connect(c.Url,c.Key);await LoadCollections();});
  Loaded+=async (_,_)=>{try{if(await updater.Check())status.Text="Update available: "+updater.Available;}catch{}};
- Closing+=(_,e)=>{if(busy&&!installing)e.Cancel=true;};
+ Closing+=(_,e)=>{if(busy&&!installing)e.Cancel=true;else if(!DiscardDraft())e.Cancel=true;};
  Closed+=(_,_)=>service?.Dispose();
  }
  C.TextBlock Heading(string text,int size=28)=>new(){Text=text,FontSize=size,FontWeight=W.FontWeights.SemiBold,Margin=new W.Thickness(8,12,8,12),TextWrapping=W.TextWrapping.Wrap};
@@ -51,7 +53,8 @@ internal sealed class CollectionWindow : W.Window {
  var b=new C.Button{Content=text,Padding=new W.Thickness(14,10,14,10),Margin=new W.Thickness(6),Background=Brush("#304E68"),Foreground=Brush("#FFFFFF"),BorderThickness=new W.Thickness(0)};
  b.Click+=async (_,_)=>await Run(action);return b;
  }
- void Nav(string text,Func<Task> action)=>sidebar.Children.Add(Button(text,action));
+ void Nav(string text,Func<Task> action)=>sidebar.Children.Add(Button(text,async()=>{if(!DiscardDraft())return;await action();}));
+ bool DiscardDraft(){if(draftChanged?.Invoke()==true&&W.MessageBox.Show(this,"Discard unsaved membership changes?","Unsaved changes",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return false;draftChanged=null;return true;}
  async Task Run(Func<Task> action){
  if(busy)return;busy=true;root.IsEnabled=false;
  try{await action();}catch(Exception e){status.Text="Operation failed: "+e.Message;W.MessageBox.Show(this,e.Message,"Jellyfin Collection Manager");}
@@ -60,7 +63,7 @@ internal sealed class CollectionWindow : W.Window {
  void Page(string title){generation++;body.Children.Clear();body.Children.Add(Heading(title));}
  async Task Connect(string url,string key){
  var candidate=new JellyfinService(url,key);
- try{var info=await candidate.Get("System/Info");service?.Dispose();service=candidate;serverUrl=url.Trim();cache.Clear();collections.Clear();status.Text="Connected to Jellyfin "+S(info,"Version");}
+ try{var info=await candidate.Get("System/Info");service?.Dispose();service=candidate;serverUrl=url.Trim();serverId=S(info,"Id");cache.Clear();collections.Clear();status.Text="Connected to Jellyfin "+S(info,"Version");}
  catch{candidate.Dispose();throw;}
  }
  void Settings(){
@@ -223,6 +226,7 @@ internal sealed class CollectionWindow : W.Window {
  body.Children.Add(Button("Restore selected membership",async()=>{
  if(list.SelectedItem is not string path)return;
  var data=JsonNode.Parse(File.ReadAllText(path))!;
+ if(serverId.Length==0||S(data,"ServerId")!=serverId)throw new InvalidOperationException("Backup server identity does not match. Restore blocked.");
  var id=S(data,"Id");var name=S(data,"Name");
  var wanted=(data["Members"] as JsonArray??new JsonArray()).Select(x=>x?.ToString()??"").Where(x=>x.Length>0).ToArray();
  var current=(await service.Members(id)).Select(x=>S(x,"Id")).ToArray();
@@ -235,6 +239,7 @@ internal sealed class CollectionWindow : W.Window {
  body.Children.Add(Button("Restore selected artwork",async()=>{
  if(art.SelectedItem is not string path)return;
  var data=JsonNode.Parse(File.ReadAllText(path))!;
+ if(serverId.Length==0||S(data,"ServerId")!=serverId)throw new InvalidOperationException("Backup server identity does not match. Restore blocked.");
  if(W.MessageBox.Show(this,"Restore artwork for item "+S(data,"Id")+"? Verify the backup belongs to this server.","Confirm",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
  await service.UploadImage(S(data,"Id"),S(data,"Type"),File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(path)!,"original.image")),S(data,"Mime"));cache.Remove(S(data,"Id"));status.Text="Artwork restored.";
  }));
@@ -257,6 +262,7 @@ internal sealed class CollectionWindow : W.Window {
  var id=S(item,"Id");var name=S(item,"Name");
  var members=await service.Members(id);var original=members.Select(x=>S(x,"Id")).ToArray();
  var library=await service.Items("IncludeItemTypes=Movie,Series&GroupItemsIntoCollections=false");
+ var folders=(await service.Get("Library/VirtualFolders")).AsArray().OfType<JsonNode>().Where(x=>S(x,"ItemId").Length>0).ToArray();
  var selected=members.ToDictionary(x=>S(x,"Id"),x=>S(x,"Name"));
  Page(name);
  var lists=new C.Grid();lists.ColumnDefinitions.Add(new C.ColumnDefinition());lists.ColumnDefinitions.Add(new C.ColumnDefinition());
@@ -264,16 +270,23 @@ internal sealed class CollectionWindow : W.Window {
  var current=new C.ListBox{Height=420,SelectionMode=C.SelectionMode.Extended,DisplayMemberPath="Value"};
  C.Grid.SetColumn(current,1);lists.Children.Add(available);lists.Children.Add(current);
  var filter=new C.TextBox{Margin=new W.Thickness(6),Padding=new W.Thickness(8)};
- void Refresh(){available.ItemsSource=library.Where(x=>!selected.ContainsKey(S(x,"Id"))&&S(x,"Name").Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).Select(x=>new KeyValuePair<string,string>(S(x,"Id"),S(x,"Name"))).OrderBy(x=>x.Value).ToArray();current.ItemsSource=selected.OrderBy(x=>x.Value).ToArray();}
- filter.TextChanged+=(_,_)=>Refresh();
+ var type=new C.ComboBox{ItemsSource=new[]{"All media","Movie","Series"},SelectedIndex=0,Margin=new W.Thickness(6)};
+ var folder=new C.ComboBox{Margin=new W.Thickness(6)};folder.Items.Add(new C.ComboBoxItem{Content="All libraries",Tag=""});foreach(var f in folders)folder.Items.Add(new C.ComboBoxItem{Content=S(f,"Name"),Tag=S(f,"ItemId")});folder.SelectedIndex=0;
+ draftChanged=()=>!selected.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(original);
+ void Refresh(){available.ItemsSource=library.Where(x=>(type.SelectedIndex==0||S(x,"Type")==type.SelectedItem?.ToString())&&!selected.ContainsKey(S(x,"Id"))&&S(x,"Name").Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).Select(x=>new KeyValuePair<string,string>(S(x,"Id"),S(x,"Name"))).OrderBy(x=>x.Value).ToArray();current.ItemsSource=selected.OrderBy(x=>x.Value).ToArray();}
+ filter.TextChanged+=(_,_)=>Refresh();type.SelectionChanged+=(_,_)=>Refresh();
+ folder.SelectionChanged+=async (_,_)=>await Run(async()=>{var fid=(folder.SelectedItem as C.ComboBoxItem)?.Tag?.ToString();library=await service.Items("IncludeItemTypes=Movie,Series&GroupItemsIntoCollections=false"+(string.IsNullOrEmpty(fid)?"":"&ParentId="+Uri.EscapeDataString(fid)));Refresh();});
+ void Drag(C.ListBox from,C.ListBox to,bool add){from.PreviewMouseMove+=(_,e)=>{if(e.LeftButton==System.Windows.Input.MouseButtonState.Pressed&&from.SelectedItems.Count>0)W.DragDrop.DoDragDrop(from,new W.DataObject(add?"JCM-add":"JCM-remove",from.SelectedItems.Cast<KeyValuePair<string,string>>().ToArray()),W.DragDropEffects.Move);};to.AllowDrop=true;to.Drop+=(_,e)=>{if(e.Data.GetData(add?"JCM-add":"JCM-remove") is KeyValuePair<string,string>[] items){foreach(var x in items){if(add)selected[x.Key]=x.Value;else selected.Remove(x.Key);}Refresh();}};}
+ Drag(available,current,true);Drag(current,available,false);
+ body.Children.Add(folder);body.Children.Add(type);
  body.Children.Add(Heading("Available media / Current members",16));body.Children.Add(filter);body.Children.Add(lists);
  body.Children.Add(Button("Add selected media",()=>{foreach(var x in available.SelectedItems.Cast<KeyValuePair<string,string>>().ToArray())selected[x.Key]=x.Value;Refresh();return Task.CompletedTask;}));
  body.Children.Add(Button("Remove selected memberships",()=>{foreach(var x in current.SelectedItems.Cast<KeyValuePair<string,string>>().ToArray())selected.Remove(x.Key);Refresh();return Task.CompletedTask;}));
  body.Children.Add(Button("Review and save changes",async()=>{
  var add=selected.Keys.Except(original).Count();var remove=original.Except(selected.Keys).Count();
  if(W.MessageBox.Show(this,$"Add {add}, remove {remove} memberships? No media files will be deleted. Collection metadata visibility may vary by user.","Confirm",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
- await service.SaveMembership(id,name,original,selected.Keys);await LoadCollections();
+ await service.SaveMembership(id,name,original,selected.Keys);draftChanged=null;await LoadCollections();
  }));
- body.Children.Add(Button("Cancel and return",LoadCollections));Refresh();
+ body.Children.Add(Button("Cancel and return",async()=>{if(DiscardDraft())await LoadCollections();}));Refresh();
  }
 }
