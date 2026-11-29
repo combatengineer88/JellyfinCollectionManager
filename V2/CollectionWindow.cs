@@ -15,6 +15,8 @@ internal sealed class CollectionWindow : W.Window {
  JellyfinService? service;
  List<JsonNode> collections=new();
  bool busy;
+ readonly global::Updater updater=new();
+ bool installing;
  int generation;
  static M.Brush Brush(string hex)=>(M.Brush)new M.BrushConverter().ConvertFromString(hex)!;
  static string S(JsonNode n,string key)=>JellyfinService.S(n,key);
@@ -38,6 +40,8 @@ internal sealed class CollectionWindow : W.Window {
  body.Margin=new W.Thickness(20);root.Children.Add(scroll);
  search.TextChanged+=(_,_)=>RenderCards();
  Loaded+=async (_,_)=>await Run(async()=>{var c=JellyfinService.LoadConnection();if(c.Key.Length==0){Settings();return;}await Connect(c.Url,c.Key);await LoadCollections();});
+ Loaded+=async (_,_)=>{try{if(await updater.Check())status.Text="Update available: "+updater.Available;}catch{}};
+ Closing+=(_,e)=>{if(busy&&!installing)e.Cancel=true;};
  Closed+=(_,_)=>service?.Dispose();
  }
  C.TextBlock Heading(string text,int size=28)=>new(){Text=text,FontSize=size,FontWeight=W.FontWeights.SemiBold,Margin=new W.Thickness(8,12,8,12),TextWrapping=W.TextWrapping.Wrap};
@@ -54,7 +58,7 @@ internal sealed class CollectionWindow : W.Window {
  void Page(string title){generation++;body.Children.Clear();body.Children.Add(Heading(title));}
  async Task Connect(string url,string key){
  var candidate=new JellyfinService(url,key);
- try{var info=await candidate.Get("System/Info");service?.Dispose();service=candidate;status.Text="Connected to Jellyfin "+S(info,"Version");}
+ try{var info=await candidate.Get("System/Info");service?.Dispose();service=candidate;cache.Clear();collections.Clear();status.Text="Connected to Jellyfin "+S(info,"Version");}
  catch{candidate.Dispose();throw;}
  }
  void Settings(){
@@ -188,11 +192,15 @@ internal sealed class CollectionWindow : W.Window {
  }
  async Task Updates(){
  Page("Update Center");
- body.Children.Add(Heading("Development version — 2.0",20));
+ body.Children.Add(Heading("Installed version: "+updater.Installed,20));
  using var http=new System.Net.Http.HttpClient();http.DefaultRequestHeaders.UserAgent.ParseAdd("JellyfinCollectionManager/2.0");
  var release=JsonNode.Parse(await http.GetStringAsync("https://api.github.com/repos/combatengineer88/JellyfinCollectionManager/releases/latest"))!;
  body.Children.Add(Heading("Latest published release: "+S(release,"tag_name"),18));
  body.Children.Add(new C.TextBlock{Text=S(release,"body"),TextWrapping=W.TextWrapping.Wrap});
+ if(await updater.Check())body.Children.Add(Button("Download, install and restart",async()=>{
+ if(W.MessageBox.Show(this,"Install "+updater.Available+" and restart?","Update",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ status.Text="Downloading and verifying update...";await updater.Prepare();installing=true;Close();
+ }));
  body.Children.Add(Button("Open official releases",()=>{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/combatengineer88/JellyfinCollectionManager/releases"){UseShellExecute=true});return Task.CompletedTask;}));
  }
  async Task Edit(JsonNode item){
