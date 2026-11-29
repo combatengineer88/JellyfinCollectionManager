@@ -42,7 +42,7 @@ partial class Manager : Form {
  async Task LoadArt(){foreach(var id in existingIds.Values.Distinct()){if(artwork.ContainsKey(id))continue;try{using var r=await api!.GetAsync("Items/"+Uri.EscapeDataString(id)+"/Images/Primary?maxWidth=360&maxHeight=540");if(!r.IsSuccessStatusCode)continue;using var stream=await r.Content.ReadAsStreamAsync();using var img=Image.FromStream(stream);artwork[id]=new Bitmap(img);}catch(Exception e) when(e is HttpRequestException or ArgumentException or System.IO.IOException or TaskCanceledException){}}}
  void ClearArt(){foreach(var img in artwork.Values)img.Dispose();artwork.Clear();}
 
- List<Media> library = new(); HttpClient? api; bool busy;
+ List<Media> library = new(); HttpClient? api; bool busy; internal bool IsBusy=>busy;
  record Media(string Id,string Name,int Year,string Type,string[] Genres,string[] Studios,string[] Tags,string[] Directors,string Overview);
  record Change(string Collection,string Id,string[] Added,bool Created);
  static string[] Strings(JsonNode? n) => n is JsonArray a ? a.Select(x=>x?.ToString()??"").ToArray():Array.Empty<string>();
