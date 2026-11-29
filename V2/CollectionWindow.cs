@@ -27,6 +27,12 @@ internal sealed class CollectionWindow : W.Window {
  Title="Jellyfin Collection Manager — 2.0 development";Width=1400;Height=900;MinWidth=900;MinHeight=600;
  Background=Brush("#101822");Foreground=Brush("#E8F2FF");FontFamily=new M.FontFamily("Segoe UI");FontSize=14;
  Content=root;
+ var menu=new C.Menu{Background=Brush("#202E40"),Foreground=Brush("#E8F2FF")};
+ C.DockPanel.SetDock(menu,C.Dock.Top);root.Children.Add(menu);
+ void MenuGroup(string label,params (string Name,Func<Task> Action)[] entries){var group=new C.MenuItem{Header=label};foreach(var entry in entries){var item=new C.MenuItem{Header=entry.Name};item.Click+=async (_,_)=>await Run(async()=>{if(DiscardDraft())await entry.Action();});group.Items.Add(item);}menu.Items.Add(group);}
+ MenuGroup("File",("New collection",NewCollection),("Refresh",LoadCollections));
+ MenuGroup("Tools",("Smart collections",SmartCollections),("Duplicates",Duplicates),("Artwork",ArtworkManager),("Backup & restore",Backups));
+ MenuGroup("Settings",("Connection",()=>{Settings();return Task.CompletedTask;}),("Updates",Updates));
  C.DockPanel.SetDock(status,C.Dock.Bottom);root.Children.Add(status);
  sidebar.Width=220;sidebar.Background=Brush("#152131");sidebar.Margin=new W.Thickness(0,0,12,0);
  C.DockPanel.SetDock(sidebar,C.Dock.Left);root.Children.Add(sidebar);
@@ -142,7 +148,7 @@ internal sealed class CollectionWindow : W.Window {
  var media=await service.Items("IncludeItemTypes=Movie,Series&Fields=Genres,Studios,Tags,People&GroupItemsIntoCollections=false");
  var suggestions=CollectionAnalysis.Suggest(media);
  Page("Smart Collections");
- var category=new C.ComboBox{Margin=new W.Thickness(6),ItemsSource=new[]{"All","Genre","Studio","Actor","Director","Decade","Tag"},SelectedIndex=0};
+ var category=new C.ComboBox{Margin=new W.Thickness(6),ItemsSource=new[]{"All","Genre","Studio","Actor","Director","Decade","Tag","Franchise candidate"},SelectedIndex=0};
  var list=new C.ListBox{Height=460};
  var detail=new C.TextBlock{TextWrapping=W.TextWrapping.Wrap,Margin=new W.Thickness(8)};
  var names=media.GroupBy(x=>S(x,"Id")).ToDictionary(x=>x.Key,x=>S(x.First(),"Name"));
