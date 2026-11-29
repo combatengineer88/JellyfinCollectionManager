@@ -52,7 +52,7 @@ internal sealed class CollectionWindow : W.Window {
  var scroll=new C.ScrollViewer{Content=body,VerticalScrollBarVisibility=C.ScrollBarVisibility.Auto};
  body.Margin=new W.Thickness(20);root.Children.Add(scroll);
  search.TextChanged+=(_,_)=>RenderCards();
- Loaded+=async (_,_)=>await Run(async()=>{var c=JellyfinService.LoadConnection();if(c.Key.Length==0){Settings();return;}await Connect(c.Url,c.Key);collections=await service!.Collections();await DashboardAsync();});
+ Loaded+=async (_,_)=>await Run(async()=>{var c=JellyfinService.LoadConnection();if(c.Key.Length==0){Settings();return;}await Connect(c.Url,c.Key);await DashboardAsync();});
  Loaded+=async (_,_)=>{try{if(await updater.Check())status.Text="Update available: "+updater.Available;}catch{}};
  Closing+=async (_,e)=>{
  if(installing)return;
@@ -154,10 +154,10 @@ internal sealed class CollectionWindow : W.Window {
  if(!body.Children.Contains(cards))return;
  cards.Children.Clear();int g=++generation;
  foreach(var item in collections.Where(x=>S(x,"Name").Contains(search.Text,StringComparison.OrdinalIgnoreCase)).OrderBy(x=>S(x,"Name"))){
- var panel=new C.StackPanel{Width=155};
- var image=new C.Image{Height=220,Stretch=M.Stretch.UniformToFill};
- panel.Children.Add(image);panel.Children.Add(new C.TextBlock{Text=S(item,"Name"),TextWrapping=W.TextWrapping.Wrap,Margin=new W.Thickness(6),Foreground=Brush("#E8F2FF")});
- var button=Button("",()=>Edit(item));button.Content=panel;button.Background=Brush("#202E40");cards.Children.Add(button);
+ var panel=new C.StackPanel{Width=ActualWidth<1100?132:165};
+ var image=new C.Image{Height=ActualWidth<1100?198:247,Stretch=M.Stretch.UniformToFill};
+ panel.Children.Add(new C.Border{Background=Brush("#101822"),CornerRadius=new W.CornerRadius(8),ClipToBounds=true,Child=image});panel.Children.Add(new C.TextBlock{Text=S(item,"Name"),Height=48,TextTrimming=W.TextTrimming.CharacterEllipsis,TextWrapping=W.TextWrapping.Wrap,Margin=new W.Thickness(6),Foreground=Brush("#E8F2FF")});
+ var button=Button("",()=>Edit(item));button.Content=panel;button.ToolTip=S(item,"Name");button.Background=Brush("#202E40");cards.Children.Add(button);
  _=LoadImage(image,S(item,"Id"),g);
  }
  }
@@ -168,7 +168,7 @@ internal sealed class CollectionWindow : W.Window {
  try{
  if(g!=generation||service==null)return;
  if(!cache.TryGetValue(id,out var bitmap)){
- var bytes=await service.Image(id);if(bytes==null)return;
+ var bytes=await service.Image(id);if(bytes==null||g!=generation)return;
  using var stream=new MemoryStream(bytes);bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();
  if(cache.Count>=500)cache.Clear();cache[id]=bitmap;
  }if(g==generation)target.Source=bitmap;
