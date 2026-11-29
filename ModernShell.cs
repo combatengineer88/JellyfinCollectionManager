@@ -3,25 +3,42 @@ using C = System.Windows.Controls;
 using M = System.Windows.Media;
 using System.Windows.Forms.Integration;
 
-// Transitional WPF shell: retains the tested WinForms collection workspace.
 internal sealed class ModernShell : W.Window {
- readonly Manager manager = new();
+ readonly Manager manager = new(true);
  readonly W.Threading.DispatcherTimer timer = new();
  readonly C.TextBlock[] stats = new C.TextBlock[3];
+ readonly C.TextBlock heading = new(){FontSize=26,FontWeight=W.FontWeights.SemiBold};
+ readonly C.Grid content = new();
+ readonly C.StackPanel dashboard = new(){Margin=new W.Thickness(24)};
+ readonly WindowsFormsHost host = new();
+ readonly Dictionary<string,C.Button> navigation = new();
  static M.SolidColorBrush Brush(string hex) => new((M.Color)M.ColorConverter.ConvertFromString(hex));
+ C.Button Button(string label, Action action){var b=new C.Button{Content=label,Margin=new W.Thickness(0,0,0,8),Padding=new W.Thickness(14,10,14,10),Foreground=Brush("#E7F0F9"),Background=Brush("#223448"),BorderThickness=new W.Thickness(0),HorizontalContentAlignment=W.HorizontalAlignment.Left,Cursor=System.Windows.Input.Cursors.Hand};var template=new C.ControlTemplate(typeof(C.Button));var border=new W.FrameworkElementFactory(typeof(C.Border));border.SetValue(C.Border.CornerRadiusProperty,new W.CornerRadius(8));border.SetBinding(C.Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});var presenter=new W.FrameworkElementFactory(typeof(C.ContentPresenter));presenter.SetValue(W.FrameworkElement.MarginProperty,new W.Thickness(14,10,14,10));border.AppendChild(presenter);template.VisualTree=border;b.Template=template;b.Click+=(_,_)=>action();return b;}
+ void Page(string page){heading.Text=page;dashboard.Visibility=page=="Dashboard"?W.Visibility.Visible:W.Visibility.Collapsed;host.Visibility=page=="Dashboard"?W.Visibility.Collapsed:W.Visibility.Visible;foreach(var n in navigation)n.Value.Background=Brush(n.Key==page?"#365B76":"#223448");if(page=="Suggested collections"||page=="Existing collections")manager.Command(page);}
  public ModernShell(){
- Title="Jellyfin Collection Manager 1.7.0 Preview"; Width=1450; Height=900; MinWidth=1000; MinHeight=650; WindowState=W.WindowState.Maximized;
- Background=Brush("#111C29"); Foreground=Brush("#E7F0F9"); FontFamily=new M.FontFamily("Segoe UI");
- var root=new C.DockPanel(); Content=root;
- var top=new C.StackPanel{Margin=new W.Thickness(20,12,20,12)}; C.DockPanel.SetDock(top,C.Dock.Top);root.Children.Add(top);
- top.Children.Add(new C.TextBlock{Text="JELLYFIN  /  COLLECTION MANAGER",FontSize=24,FontWeight=W.FontWeights.SemiBold});
- top.Children.Add(new C.TextBlock{Text="WPF preview  •  Classic workspace retained",Foreground=Brush("#68C7ED"),Margin=new W.Thickness(0,4,0,10)});
- var grid=new System.Windows.Controls.Primitives.UniformGrid{Columns=3};top.Children.Add(grid);
- string[] labels={"MOVIES","TV SHOWS","COLLECTIONS"};
- for(int i=0;i<3;i++){var panel=new C.StackPanel();panel.Children.Add(new C.TextBlock{Text=labels[i],Foreground=Brush("#9BB5C9"),FontSize=12});stats[i]=new C.TextBlock{Text="0",FontSize=30,FontWeight=W.FontWeights.Bold};panel.Children.Add(stats[i]);grid.Children.Add(new C.Border{Background=Brush("#223448"),CornerRadius=new W.CornerRadius(12),Padding=new W.Thickness(16),Margin=new W.Thickness(0,0,10,0),Child=panel});}
- var nav=new C.StackPanel{Width=190,Margin=new W.Thickness(12)};C.DockPanel.SetDock(nav,C.Dock.Left);root.Children.Add(nav);
- foreach(var page in new[]{"Scan library","Suggested collections","Existing collections","Artwork Manager","Member artwork","Export library"}){var b=new C.Button{Content=page,Margin=new W.Thickness(0,0,0,8),Padding=new W.Thickness(10),Background=Brush("#223448"),Foreground=Brush("#E7F0F9"),BorderBrush=Brush("#36516B"),HorizontalContentAlignment=W.HorizontalAlignment.Left};b.Click+=(_,_)=>manager.Navigate(page);nav.Children.Add(b);}
- var host=new WindowsFormsHost(); var panelHost=new System.Windows.Forms.Panel{Dock=System.Windows.Forms.DockStyle.Fill};manager.TopLevel=false;manager.FormBorderStyle=System.Windows.Forms.FormBorderStyle.None;manager.WindowState=System.Windows.Forms.FormWindowState.Normal;manager.Dock=System.Windows.Forms.DockStyle.Fill;panelHost.Controls.Add(manager);host.Child=panelHost;root.Children.Add(host);manager.Show();
- timer.Interval=TimeSpan.FromSeconds(1);timer.Tick+=(_,_)=>{var c=manager.Counts;stats[0].Text=c.Movies.ToString();stats[1].Text=c.TV.ToString();stats[2].Text=c.Collections.ToString();};timer.Start();Closed+=(_,_)=>{timer.Stop();manager.Dispose();};
+ Title="Jellyfin Collection Manager 1.7.1 Preview"; Width=1450;Height=900;MinWidth=1000;MinHeight=650;WindowState=W.WindowState.Maximized;Background=Brush("#111C29");Foreground=Brush("#E7F0F9");FontFamily=new M.FontFamily("Segoe UI");
+ var root=new C.DockPanel();Content=root;
+ var menu=new C.Menu{Background=Brush("#223448"),Foreground=Brush("#E7F0F9")};C.DockPanel.SetDock(menu,C.Dock.Top);root.Children.Add(menu);
+ void Menu(string name,params (string,Action)[] items){var m=new C.MenuItem{Header=name};foreach(var item in items){var i=new C.MenuItem{Header=item.Item1,Foreground=Brush("#E7F0F9"),Background=Brush("#223448")};i.Click+=(_,_)=>item.Item2();m.Items.Add(i);}menu.Items.Add(m);}
+ Menu("File",("Scan libraries",()=>{Page("Suggested collections");manager.Command("Scan library");}),("Export CSV",()=>manager.Command("Export library")),("Exit",Close));
+ Menu("View",("Dashboard",()=>Page("Dashboard")),("Card / list view",()=>manager.Command("Card / list view")));
+ Menu("Tools",("New collection",()=>{Page("Suggested collections");manager.Command("New collection");}),("Upload poster",()=>manager.Command("Upload poster")),("Fill missing covers",()=>manager.Command("Fill missing covers")),("Backup / journals",()=>manager.Command("Backup / journals")));
+ Menu("Settings",("Server connection",()=>manager.Command("Settings")));
+ Menu("Help",("About",()=>W.MessageBox.Show("Jellyfin Collection Manager 1.7.1 Preview")));
+ var nav=new C.StackPanel{Width=210,Margin=new W.Thickness(16)};C.DockPanel.SetDock(nav,C.Dock.Left);root.Children.Add(nav);
+ nav.Children.Add(new C.TextBlock{Text="JELLYFIN",FontSize=24,FontWeight=W.FontWeights.Bold});nav.Children.Add(new C.TextBlock{Text="COLLECTION MANAGER",FontSize=11,Foreground=Brush("#68C7ED"),Margin=new W.Thickness(0,0,0,28)});
+ foreach(var page in new[]{"Dashboard","Suggested collections","Existing collections"}){var b=Button(page,()=>Page(page));navigation[page]=b;nav.Children.Add(b);}
+ nav.Children.Add(Button("Scan library",()=>{Page("Suggested collections");manager.Command("Scan library");}));
+ nav.Children.Add(Button("Artwork Manager",()=>manager.Command("Artwork Manager")));
+ nav.Children.Add(Button("Backup / journals",()=>manager.Command("Backup / journals")));
+ nav.Children.Add(Button("Settings",()=>manager.Command("Settings")));
+ var main=new C.DockPanel{Margin=new W.Thickness(8,16,20,16)};root.Children.Add(main);heading.Margin=new W.Thickness(12,0,0,16);C.DockPanel.SetDock(heading,C.Dock.Top);main.Children.Add(heading);main.Children.Add(content);
+ var panelHost=new System.Windows.Forms.Panel{Dock=System.Windows.Forms.DockStyle.Fill};manager.TopLevel=false;manager.FormBorderStyle=System.Windows.Forms.FormBorderStyle.None;manager.WindowState=System.Windows.Forms.FormWindowState.Normal;manager.Dock=System.Windows.Forms.DockStyle.Fill;panelHost.Controls.Add(manager);host.Child=panelHost;content.Children.Add(host);manager.Show();content.Children.Add(dashboard);
+ dashboard.Children.Add(new C.TextBlock{Text="Library overview",FontSize=18,Margin=new W.Thickness(0,0,0,16)});
+ var grid=new C.Primitives.UniformGrid{Columns=3};dashboard.Children.Add(grid);string[] labels={"MOVIES","TV SHOWS","COLLECTIONS"};
+ for(int i=0;i<3;i++){var p=new C.StackPanel();p.Children.Add(new C.TextBlock{Text=labels[i],Foreground=Brush("#9BB5C9"),FontSize=12});stats[i]=new C.TextBlock{Text="0",FontSize=36,FontWeight=W.FontWeights.Bold};p.Children.Add(stats[i]);grid.Children.Add(new C.Border{Background=Brush("#223448"),CornerRadius=new W.CornerRadius(12),Padding=new W.Thickness(20),Margin=new W.Thickness(0,0,12,0),Child=p});}
+ dashboard.Children.Add(new C.TextBlock{Text="Quick actions",FontSize=18,Margin=new W.Thickness(0,32,0,16)});
+ var quick=new C.WrapPanel();dashboard.Children.Add(quick);foreach(var item in new[]{("Scan libraries","Scan library"),("Browse collections","Existing collections"),("Manage artwork","Artwork Manager")}){var b=Button(item.Item1,()=>{if(item.Item2=="Scan library"){Page("Suggested collections");manager.Command(item.Item2);}else if(item.Item2=="Existing collections")Page(item.Item2);else manager.Command(item.Item2);});b.Width=200;b.Margin=new W.Thickness(0,0,12,12);quick.Children.Add(b);}
+ timer.Interval=TimeSpan.FromSeconds(1);timer.Tick+=(_,_)=>{var c=manager.Counts;stats[0].Text=c.Movies.ToString();stats[1].Text=c.TV.ToString();stats[2].Text=c.Collections.ToString();};timer.Start();Closed+=(_,_)=>{timer.Stop();manager.Dispose();};Page("Dashboard");
  }
 }
