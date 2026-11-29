@@ -95,9 +95,26 @@ internal sealed class JellyfinService : IDisposable {
  File.WriteAllText(Path.Combine(dir,"metadata.json"),System.Text.Json.JsonSerializer.Serialize(new{ServerId=S(await Get("System/Info"),"Id"),Id=id,Type=type,Mime=old.Content.Headers.ContentType?.MediaType}));
  }else if(old.StatusCode!=System.Net.HttpStatusCode.NotFound)old.EnsureSuccessStatusCode();
  }
+ var imageListPath="Items/"+Uri.EscapeDataString(id)+"/Images";
+ var before=type=="Backdrop"?(await Get(imageListPath)).AsArray().Where(x=>S(x,"ImageType")=="Backdrop").Select(x=>S(x,"ImageTag")).ToHashSet():new HashSet<string>();
  using var content=new StringContent(Convert.ToBase64String(bytes),Encoding.ASCII,mime);
  using var response=await client.PostAsync(ImagePath(id,type),content);
  response.EnsureSuccessStatusCode();
+ if(type=="Backdrop"){
+ for(int attempt=0;attempt<5;attempt++){
+ if(attempt>0)await Task.Delay(800);
+ var rows=(await Get(imageListPath)).AsArray().Where(x=>S(x,"ImageType")=="Backdrop").ToArray();
+ var added=rows.Where(x=>!string.IsNullOrEmpty(S(x,"ImageTag"))&&!before.Contains(S(x,"ImageTag"))).ToArray();
+ if(added.Length!=1)continue;
+ if(!int.TryParse(S(added[0],"ImageIndex"),out int index))throw new InvalidOperationException("New backdrop index unavailable.");
+ if(index!=0){
+ using var move=await client.PostAsync(imageListPath+"/Backdrop/"+index+"/Index?newIndex=0",null);move.EnsureSuccessStatusCode();
+ }
+ var verified=(await Get(imageListPath)).AsArray().FirstOrDefault(x=>S(x,"ImageType")=="Backdrop"&&S(x,"ImageIndex")=="0");
+ if(S(verified,"ImageTag")==S(added[0],"ImageTag"))return;
+ throw new InvalidOperationException("Backdrop uploaded but ordering could not be verified.");
+ }
+ }
  for(int attempt=0;attempt<5;attempt++){
  if(attempt>0)await Task.Delay(800);
  using var check=await client.GetAsync(ImagePath(id,type)+"?tag="+Guid.NewGuid().ToString("N"));
