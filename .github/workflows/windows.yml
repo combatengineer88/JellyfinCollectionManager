@@ -5,7 +5,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   build:
     runs-on: windows-latest
@@ -15,7 +15,24 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: dotnet publish JellyfinCollectionManager.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+      - name: Stage only executable and checksum
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path release -Force
+          Copy-Item publish/JellyfinCollectionManager.exe release/
+          (Get-FileHash release/JellyfinCollectionManager.exe -Algorithm SHA256).Hash | Set-Content release/JellyfinCollectionManager.exe.sha256 -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: JellyfinCollectionManager-win-x64
-          path: publish/
+          path: release/
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [xml]$project = Get-Content JellyfinCollectionManager.csproj
+          $version = $project.Project.PropertyGroup.Version
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag and project version mismatch" }
+          gh release create $env:GITHUB_REF_NAME release/JellyfinCollectionManager.exe release/JellyfinCollectionManager.exe.sha256 --verify-tag --generate-notes
+          if ($LASTEXITCODE -ne 0) { throw "Release failed" }
