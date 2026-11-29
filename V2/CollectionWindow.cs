@@ -24,7 +24,7 @@ internal sealed class CollectionWindow : W.Window {
  static M.Brush Brush(string hex)=>(M.Brush)new M.BrushConverter().ConvertFromString(hex)!;
  static string S(JsonNode n,string key)=>JellyfinService.S(n,key);
  public CollectionWindow(){
- Title="Jellyfin Collection Manager — 2.0 development";Width=1400;Height=900;MinWidth=900;MinHeight=600;
+ Title="Jellyfin Collection Manager — 2.0.0";Width=1400;Height=900;MinWidth=900;MinHeight=600;
  Background=Brush("#101822");Foreground=Brush("#E8F2FF");FontFamily=new M.FontFamily("Segoe UI");FontSize=14;
  Content=root;
  ApplyTheme();
