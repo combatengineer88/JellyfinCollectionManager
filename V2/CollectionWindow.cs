@@ -114,14 +114,14 @@ internal sealed class CollectionWindow : W.Window {
  async Task DashboardAsync(){
  if(service==null){Settings();return;}
  collections=await service.Collections();
- var movies=await service.Count("Movie");var series=await service.Count("Series");var episodes=await service.Count("Episode");
+ var (movies,series,episodes)=await service.DashboardCounts(collections,msg=>status.Text=msg);
  Page("Dashboard");
  var stats=new C.WrapPanel();
  foreach(var stat in new[]{("Collections",collections.Count),("Movies",movies),("TV series",series),("Episodes",episodes)}){
  var stack=new C.StackPanel{Width=190};stack.Children.Add(Heading(stat.Item2.ToString("N0"),36));stack.Children.Add(Heading(stat.Item1,16));
  stats.Children.Add(new C.Border{Background=Brush("#202E40"),CornerRadius=new W.CornerRadius(12),Margin=new W.Thickness(6),Padding=new W.Thickness(12),Child=stack});
  }
- body.Children.Add(stats);body.Children.Add(Heading("Server-wide item totals • refreshed "+DateTime.Now.ToString("g"),14));body.Children.Add(Button("Refresh statistics",DashboardAsync));body.Children.Add(Heading("Quick actions",20));
+ body.Children.Add(stats);body.Children.Add(Heading("Unique media items across libraries and collections • refreshed "+DateTime.Now.ToString("g"),14));body.Children.Add(Button("Refresh statistics",DashboardAsync));body.Children.Add(Heading("Quick actions",20));
  var actions=new C.WrapPanel();actions.Children.Add(Button("Browse collections",LoadCollections));actions.Children.Add(Button("Create collection",NewCollection));actions.Children.Add(Button("Find smart collections",SmartCollections));actions.Children.Add(Button("Manage artwork",ArtworkManager));actions.Children.Add(Button("Create backup",Backups));body.Children.Add(actions);
  body.Children.Add(Heading("Collection library",20));var shelf=new C.WrapPanel();body.Children.Add(shelf);int g=generation;
  foreach(var item in collections.OrderBy(x=>S(x,"Name")).Take(12)){
