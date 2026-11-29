@@ -69,9 +69,29 @@ internal sealed class JellyfinService : IDisposable {
  for(int i=0;i<4;i++){if(i>0)await Task.Delay(1000);if(wanted.SetEquals((await Members(id)).Select(x=>S(x,"Id"))))return;}
  throw new InvalidOperationException("Membership verification failed. A backup was saved; reload before retrying.");
  }
+ internal async Task CreateCollection(string name,string[] ids){
+ if(string.IsNullOrWhiteSpace(name)||ids.Length==0)throw new ArgumentException("Name and members required.");
+ if((await Collections()).Any(x=>S(x,"Name").Equals(name.Trim(),StringComparison.OrdinalIgnoreCase)))throw new InvalidOperationException("A collection with this name already exists.");
+ using var response=await client.PostAsync("Collections?Name="+Uri.EscapeDataString(name.Trim())+"&Ids="+Uri.EscapeDataString(string.Join(",",ids.Take(50))),null);
+ response.EnsureSuccessStatusCode();
+ var result=JsonNode.Parse(await response.Content.ReadAsStringAsync());var id=S(result,"Id");
+ if(string.IsNullOrWhiteSpace(id))throw new InvalidOperationException("Collection creation response did not include an ID. Reload before retrying.");
+ foreach(var batch in ids.Skip(50).Chunk(50)){
+ using var r=await client.PostAsync("Collections/"+Uri.EscapeDataString(id)+"/Items?Ids="+Uri.EscapeDataString(string.Join(",",batch)),null);r.EnsureSuccessStatusCode();
+ }
+ for(int i=0;i<4;i++){if(i>0)await Task.Delay(1000);if(ids.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals((await Members(id)).Select(x=>S(x,"Id"))))return;}
+ throw new InvalidOperationException("Collection created but membership verification failed. Reload before retrying.");
+ }
  internal async Task UploadImage(string id,string type,byte[] bytes,string mime){
  if(type!="Primary"&&type!="Backdrop")throw new ArgumentException("Unsupported artwork type.");
  if(mime!="image/jpeg"&&mime!="image/png")throw new ArgumentException("Unsupported image format.");
+ using(var old=await client.GetAsync("Items/"+Uri.EscapeDataString(id)+"/Images/"+type)){
+ if(old.IsSuccessStatusCode){
+ var dir=Path.Combine(DataDirectory,"artwork-backups",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
+ await File.WriteAllBytesAsync(Path.Combine(dir,"original.image"),await old.Content.ReadAsByteArrayAsync());
+ File.WriteAllText(Path.Combine(dir,"metadata.json"),System.Text.Json.JsonSerializer.Serialize(new{Id=id,Type=type,Mime=old.Content.Headers.ContentType?.MediaType}));
+ }else if(old.StatusCode!=System.Net.HttpStatusCode.NotFound)old.EnsureSuccessStatusCode();
+ }
  using var content=new StringContent(Convert.ToBase64String(bytes),Encoding.ASCII,mime);
  using var response=await client.PostAsync("Items/"+Uri.EscapeDataString(id)+"/Images/"+type,content);
  response.EnsureSuccessStatusCode();
