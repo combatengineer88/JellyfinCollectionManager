@@ -43,6 +43,7 @@ internal sealed class CollectionWindow : W.Window {
  Nav("Smart Collections",SmartCollections);
  Nav("Duplicates",Duplicates);
  Nav("Artwork Manager",ArtworkManager);
+ Nav("Bulk Artwork",BulkArtwork);
  Nav("ChatGPT Artwork",ChatArtwork);
  Nav("Backup & Restore",Backups);
  Nav("Update Center",Updates);
@@ -177,6 +178,35 @@ internal sealed class CollectionWindow : W.Window {
  static BitmapImage Decode(byte[] bytes){
  using var stream=new MemoryStream(bytes);var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();return bitmap;
  }
+ async Task<bool> ApproveArtwork(string id,string type,string name,byte[] bytes){
+ var bitmap=Decode(bytes);
+ var preview=new W.Window{Owner=this,Title="Approve "+type+" — "+name,Width=680,Height=620,WindowStartupLocation=W.WindowStartupLocation.CenterOwner};
+ var panel=new C.DockPanel();var approve=new C.Button{Content="Approve and upload (existing artwork backed up)",Padding=new W.Thickness(12)};C.DockPanel.SetDock(approve,C.Dock.Bottom);panel.Children.Add(approve);panel.Children.Add(new C.Image{Source=bitmap,Stretch=M.Stretch.Uniform});preview.Content=panel;approve.Click+=(_,_)=>preview.DialogResult=true;
+ if(preview.ShowDialog()!=true)return false;
+ var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var ms=new MemoryStream();encoder.Save(ms);
+ await service!.UploadImage(id,type,ms.ToArray(),"image/png");cache.Remove(id);return true;
+ }
+ async Task BulkArtwork(){
+ if(service==null){Settings();return;}
+ Page("Bulk missing artwork");var missing=new List<(string Id,string Name,string Type)>();
+ foreach(var item in await service.Collections())foreach(var type in new[]{"Primary","Backdrop"}){
+ status.Text="Checking "+S(item,"Name")+" "+type;
+ if(await service.Image(S(item,"Id"),type)==null)missing.Add((S(item,"Id"),S(item,"Name"),type));
+ }
+ var list=new C.ListBox{Height=420,SelectionMode=C.SelectionMode.Extended};foreach(var row in missing)list.Items.Add(row.Name+" — "+row.Type);body.Children.Add(Heading(missing.Count+" missing images",20));body.Children.Add(list);
+ body.Children.Add(Button("Select all missing",()=>{list.SelectAll();return Task.CompletedTask;}));
+ body.Children.Add(Button("Generate selected local covers",async()=>{
+ var indices=list.SelectedItems.Cast<string>().Select(x=>list.Items.IndexOf(x)).ToArray();if(indices.Length==0)return;
+ if(W.MessageBox.Show(this,"Generate "+indices.Length+" local title covers? Each image requires approval; existing artwork is skipped.","Confirm",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ var report=new List<string>();
+ foreach(var i in indices){var row=missing[i];try{
+ if(await service.Image(row.Id,row.Type)!=null){report.Add("Already exists: "+row.Name+" "+row.Type);continue;}
+ if(await ApproveArtwork(row.Id,row.Type,row.Name,ArtworkProviders.Local(row.Name,row.Type=="Backdrop")))report.Add("Uploaded: "+row.Name+" "+row.Type);else report.Add("Skipped: "+row.Name+" "+row.Type);
+ }catch(Exception e){report.Add("Failed: "+row.Name+" — "+e.Message);}}
+ W.MessageBox.Show(this,string.Join(Environment.NewLine,report),"Bulk results");await BulkArtwork();
+ }));
+ status.Text="Missing artwork scan complete.";
+ }
  async Task ArtworkManager(){
  if(service==null){Settings();return;}
  collections=await service.Collections();Page("Artwork Manager");
@@ -203,7 +233,20 @@ internal sealed class CollectionWindow : W.Window {
  await service.UploadImage(id,type,bytes,mime);cache.Remove(id);await Refresh();status.Text="Artwork uploaded.";
  }
  left.Children.Add(Button("Replace poster",()=>Replace("Primary")));right.Children.Add(Button("Replace backdrop",()=>Replace("Backdrop")));
- body.Children.Add(Button("Load selected artwork",Refresh));
+  body.Children.Add(Button("Load selected artwork",Refresh));
+ var kind=new C.ComboBox{ItemsSource=new[]{"Primary","Backdrop"},SelectedIndex=0,Margin=new W.Thickness(6)};
+ var token=new C.PasswordBox{Password=ArtworkProviders.Secret(),Margin=new W.Thickness(6)};
+ var url=new C.TextBox{Margin=new W.Thickness(6)};
+ string Name()=>((C.ComboBoxItem)picker.SelectedItem).Content.ToString()!;
+ string Kind()=>kind.SelectedItem!.ToString()!;
+ body.Children.Add(Heading("Artwork providers",20));body.Children.Add(kind);
+ body.Children.Add(Heading("TMDB read token (stored locally)",14));body.Children.Add(token);
+ body.Children.Add(Button("Save TMDB token",()=>{ArtworkProviders.Secret(token.Password.Trim());status.Text="Token saved locally.";return Task.CompletedTask;}));
+ body.Children.Add(Button("Find TMDB artwork",async()=>{if(await ApproveArtwork(Id(),Kind(),Name(),await ArtworkProviders.Tmdb(Name(),Kind()=="Backdrop",token.Password.Trim())))await Refresh();}));
+ body.Children.Add(Button("Open TPDb search",()=>{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://theposterdb.com/search?term="+Uri.EscapeDataString(Name())){UseShellExecute=true});return Task.CompletedTask;}));
+ body.Children.Add(Heading("Direct image URL (TPDb or other HTTPS image)",14));body.Children.Add(url);
+ body.Children.Add(Button("Preview URL artwork",async()=>{if(await ApproveArtwork(Id(),Kind(),Name(),await ArtworkProviders.Download(url.Text.Trim())))await Refresh();}));
+ body.Children.Add(Button("Generate free local title cover",async()=>{if(await ApproveArtwork(Id(),Kind(),Name(),ArtworkProviders.Local(Name(),Kind()=="Backdrop")))await Refresh();}));
  if(picker.Items.Count>0){picker.SelectedIndex=0;await Refresh();}
  }
  record ArtRequest(string RequestId,string Collection,string Kind,string FileName,string Prompt);
