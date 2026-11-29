@@ -13,7 +13,8 @@ internal static class CollectionAnalysis {
  if(string.IsNullOrWhiteSpace(name)||string.IsNullOrWhiteSpace(id))return;
  var key=(category,name.Trim());if(!groups.TryGetValue(key,out var ids))groups[key]=ids=new(StringComparer.OrdinalIgnoreCase);ids.Add(id);
  }
- foreach(var item in media){
+ var all=media.ToArray();
+ foreach(var item in all){
  var id=S(item,"Id");
  if(S(item,"Type")=="Movie"){
  var title=S(item,"Name");var match=System.Text.RegularExpressions.Regex.Match(title,@"^(.+?)(?::\s+|\s+[-–]\s+|\s+(?:Part\s+)?(?:[2-9]|II|III|IV|VI|VII|VIII|IX|X)\b)",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -27,6 +28,13 @@ internal static class CollectionAnalysis {
  var type=S(person,"Type");if(type=="Actor"||type=="Director")Add(type,S(person,"Name"),id);
  }
  if(int.TryParse(S(item,"ProductionYear"),out int year)&&year>=1880&&year<=2100)Add("Decade",(year/10*10)+"s",id);
+ }
+ foreach(var group in groups.Where(x=>x.Key.Category=="Franchise candidate").ToArray()){
+ var prefix=System.Text.RegularExpressions.Regex.Replace(group.Key.Name,@"\s+(Collection|Franchise)$","",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+ foreach(var movie in all.Where(x=>S(x,"Type")=="Movie")){
+ var title=S(movie,"Name").Trim();
+ if(title.Equals(prefix,StringComparison.OrdinalIgnoreCase))group.Value.Add(S(movie,"Id"));
+ }
  }
  return groups.Where(x=>x.Value.Count>=(x.Key.Category=="Franchise candidate"?2:minimum)).Select(x=>new Suggestion(x.Key.Name,x.Key.Category,x.Value.OrderBy(v=>v).ToArray())).OrderBy(x=>x.Category).ThenBy(x=>x.Name).ToList();
  }
