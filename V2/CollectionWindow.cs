@@ -13,6 +13,7 @@ internal sealed class CollectionWindow : W.Window {
  readonly C.TextBox search=new(){Margin=new W.Thickness(0,8,0,12)};
  readonly C.WrapPanel cards=new();
  JellyfinService? service;
+ string serverUrl="";
  List<JsonNode> collections=new();
  bool busy;
  readonly global::Updater updater=new();
@@ -33,6 +34,7 @@ internal sealed class CollectionWindow : W.Window {
  Nav("Smart Collections",SmartCollections);
  Nav("Duplicates",Duplicates);
  Nav("Artwork Manager",ArtworkManager);
+ Nav("ChatGPT Artwork",ChatArtwork);
  Nav("Backup & Restore",Backups);
  Nav("Update Center",Updates);
  Nav("Settings",()=>{Settings();return Task.CompletedTask;});
@@ -58,7 +60,7 @@ internal sealed class CollectionWindow : W.Window {
  void Page(string title){generation++;body.Children.Clear();body.Children.Add(Heading(title));}
  async Task Connect(string url,string key){
  var candidate=new JellyfinService(url,key);
- try{var info=await candidate.Get("System/Info");service?.Dispose();service=candidate;cache.Clear();collections.Clear();status.Text="Connected to Jellyfin "+S(info,"Version");}
+ try{var info=await candidate.Get("System/Info");service?.Dispose();service=candidate;serverUrl=url.Trim();cache.Clear();collections.Clear();status.Text="Connected to Jellyfin "+S(info,"Version");}
  catch{candidate.Dispose();throw;}
  }
  void Settings(){
@@ -164,6 +166,53 @@ internal sealed class CollectionWindow : W.Window {
  left.Children.Add(Button("Replace poster",()=>Replace("Primary")));right.Children.Add(Button("Replace backdrop",()=>Replace("Backdrop")));
  body.Children.Add(Button("Load selected artwork",Refresh));
  if(picker.Items.Count>0){picker.SelectedIndex=0;await Refresh();}
+ }
+ record ArtRequest(string RequestId,string Collection,string Kind,string FileName,string Prompt);
+ async Task ChatArtwork(){
+ if(service==null){Settings();return;}
+ var rows=(await service.Collections()).SelectMany(item=>new[]{false,true}.Select(wide=>{
+ var id=S(item,"Id");var name=S(item,"Name");
+ var requestId=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(serverUrl+"|"+id+"|"+wide)))[..20];
+ var kind=wide?"Backdrop":"Poster";
+ var request=new ArtRequest(requestId,name,kind,requestId+".png","Create entirely original cinematic thematic artwork for "+name+". "+(wide?"1280 x 720 landscape, no text.":"800 x 1200 portrait, exact collection title.")+" No recognizable actors, franchise logos, existing posters or film scenes. Save as "+requestId+".png.");
+ return (Id:id,Wide:wide,Request:request);
+ })).ToArray();
+ Page("ChatGPT Artwork");
+ var list=new C.ListBox{Height=480,SelectionMode=C.SelectionMode.Extended};
+ foreach(var row in rows)list.Items.Add(row.Request.Collection+" — "+row.Request.Kind+" — "+row.Request.RequestId);
+ body.Children.Add(list);
+ body.Children.Add(Button("Select all requests",()=>{list.SelectAll();return Task.CompletedTask;}));
+ body.Children.Add(Button("Export selected JSON requests",async()=>{
+ var selected=list.SelectedItems.Cast<string>().Select(x=>rows[list.Items.IndexOf(x)].Request).ToArray();
+ if(selected.Length==0)return;
+ if(W.MessageBox.Show(this,"Export selected collection names? Review for private names before sharing.","Privacy",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ var d=new Microsoft.Win32.SaveFileDialog{Filter="JSON|*.json",FileName="ChatGPT-Artwork-Requests.json"};
+ if(d.ShowDialog(this)==true)await File.WriteAllTextAsync(d.FileName,System.Text.Json.JsonSerializer.Serialize(new{Instructions="Generate each image individually using the exact FileName. Mark unavailable requests and continue.",Requests=selected},new System.Text.Json.JsonSerializerOptions{WriteIndented=true}));
+ }));
+ body.Children.Add(Button("Import matching artwork files",async()=>{
+ var d=new Microsoft.Win32.OpenFileDialog{Filter="Images|*.png;*.jpg;*.jpeg",Multiselect=true};
+ if(d.ShowDialog(this)!=true)return;
+ var report=new List<string>();
+ foreach(var path in d.FileNames){
+ var row=rows.FirstOrDefault(x=>x.Request.RequestId.Equals(Path.GetFileNameWithoutExtension(path),StringComparison.OrdinalIgnoreCase));
+ if(row.Request==null){report.Add("Unmatched: "+Path.GetFileName(path));continue;}
+ try{
+ var source=Decode(File.ReadAllBytes(path));int width=row.Wide?1280:800,height=row.Wide?720:1200;
+ var visual=new M.DrawingVisual();using(var dc=visual.RenderOpen()){
+ dc.DrawRectangle(M.Brushes.Black,null,new W.Rect(0,0,width,height));
+ double scale=Math.Min((double)width/source.PixelWidth,(double)height/source.PixelHeight);
+ double w=source.PixelWidth*scale,h=source.PixelHeight*scale;dc.DrawImage(source,new W.Rect((width-w)/2,(height-h)/2,w,h));
+ }
+ var target=new RenderTargetBitmap(width,height,96,96,M.PixelFormats.Pbgra32);target.Render(visual);
+ var preview=new W.Window{Owner=this,Title=row.Request.Collection+" — "+row.Request.Kind,Width=650,Height=600};
+ var panel=new C.DockPanel();var approve=new C.Button{Content="Approve and upload",Padding=new W.Thickness(12)};C.DockPanel.SetDock(approve,C.Dock.Bottom);panel.Children.Add(approve);panel.Children.Add(new C.Image{Source=target,Stretch=M.Stretch.Uniform});preview.Content=panel;approve.Click+=(_,_)=>preview.DialogResult=true;
+ if(preview.ShowDialog()!=true){report.Add("Skipped: "+row.Request.Collection);continue;}
+ var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(target));using var ms=new MemoryStream();encoder.Save(ms);
+ await service.UploadImage(row.Id,row.Wide?"Backdrop":"Primary",ms.ToArray(),"image/png");cache.Remove(row.Id);report.Add("Uploaded: "+row.Request.Collection+" "+row.Request.Kind);
+ }catch(Exception e){report.Add("Failed: "+Path.GetFileName(path)+" — "+e.Message);}
+ }
+ W.MessageBox.Show(this,string.Join(Environment.NewLine,report),"Import results");
+ }));
  }
  async Task Backups(){
  Page("Backup & Restore");
