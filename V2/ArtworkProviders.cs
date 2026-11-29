@@ -6,8 +6,8 @@ using System.Security.Cryptography;
 using System.Text;
 namespace CollectionManager.V2;
 internal static class ArtworkProviders {
- internal static string Secret(string? value=null){
- var path=Path.Combine(JellyfinService.DataDirectory,"tmdb-art.key");
+ internal static string Secret(string? value=null,string provider="tmdb"){
+ var path=Path.Combine(JellyfinService.DataDirectory,(provider=="openai"?"openai-art.key":"tmdb-art.key"));
  if(value!=null){Directory.CreateDirectory(JellyfinService.DataDirectory);if(value.Length==0){File.Delete(path);return "";}File.WriteAllText(path,Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value),null,DataProtectionScope.CurrentUser)));return value;}
  return File.Exists(path)?Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(File.ReadAllText(path)),null,DataProtectionScope.CurrentUser)):"";
  }
@@ -29,6 +29,17 @@ internal static class ArtworkProviders {
  var path=JellyfinService.S(match,wide?"backdrop_path":"poster_path");
  if(!System.Text.RegularExpressions.Regex.IsMatch(path,@"^/[A-Za-z0-9_.-]+$"))throw new InvalidOperationException("No exact TMDB artwork match.");
  return await Download("https://image.tmdb.org/t/p/original"+path);
+ }
+ internal static async Task<byte[]> Generate(string name,bool wide,string token){
+ if(string.IsNullOrWhiteSpace(token))throw new InvalidOperationException("Save an OpenAI API key first.");
+ using var http=new HttpClient{Timeout=TimeSpan.FromMinutes(5)};
+ http.DefaultRequestHeaders.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer",token);
+ var prompt="Original cinematic thematic collection artwork for "+name+". "+(wide?"Landscape backdrop, no text.":"Portrait poster, exact collection title.")+" No existing posters, recognizable actors, franchise logos or distinctive character designs.";
+ using var content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new{model="gpt-image-1",prompt,size=wide?"1536x1024":"1024x1536",quality="medium",n=1}),Encoding.UTF8,"application/json");
+ using var response=await http.PostAsync("https://api.openai.com/v1/images/generations",content);
+ if(!response.IsSuccessStatusCode)throw new InvalidOperationException("Image API returned HTTP "+(int)response.StatusCode+". Check billing and model access.");
+ var json=JsonNode.Parse(await response.Content.ReadAsStringAsync());
+ return Convert.FromBase64String(json?["data"]?[0]?["b64_json"]?.ToString()??throw new InvalidOperationException("No image returned."));
  }
  internal static byte[] Local(string name,bool wide){
  int w=wide?1280:800,h=wide?720:1200;using var bitmap=new Bitmap(w,h);using var g=Graphics.FromImage(bitmap);g.SmoothingMode=SmoothingMode.AntiAlias;
