@@ -27,6 +27,7 @@ internal sealed class CollectionWindow : W.Window {
  Title="Jellyfin Collection Manager — 2.0 development";Width=1400;Height=900;MinWidth=900;MinHeight=600;
  Background=Brush("#101822");Foreground=Brush("#E8F2FF");FontFamily=new M.FontFamily("Segoe UI");FontSize=14;
  Content=root;
+ ApplyTheme();
  var menu=new C.Menu{Background=Brush("#202E40"),Foreground=Brush("#E8F2FF")};
  C.DockPanel.SetDock(menu,C.Dock.Top);root.Children.Add(menu);
  void MenuGroup(string label,params (string Name,Func<Task> Action)[] entries){var group=new C.MenuItem{Header=label};foreach(var entry in entries){var item=new C.MenuItem{Header=entry.Name};item.Click+=async (_,_)=>await Run(async()=>{if(DiscardDraft())await entry.Action();});group.Items.Add(item);}menu.Items.Add(group);}
@@ -34,8 +35,8 @@ internal sealed class CollectionWindow : W.Window {
  MenuGroup("Tools",("Smart collections",SmartCollections),("Duplicates",Duplicates),("Artwork",ArtworkManager),("Backup & restore",Backups));
  MenuGroup("Settings",("Connection",()=>{Settings();return Task.CompletedTask;}),("Updates",Updates));
  C.DockPanel.SetDock(status,C.Dock.Bottom);root.Children.Add(status);
- sidebar.Width=220;sidebar.Background=Brush("#152131");sidebar.Margin=new W.Thickness(0,0,12,0);
- C.DockPanel.SetDock(sidebar,C.Dock.Left);root.Children.Add(sidebar);
+ sidebar.Width=220;SizeChanged+=(_,_)=>sidebar.Width=ActualWidth<1100?180:220;sidebar.Background=Brush("#152131");sidebar.Margin=new W.Thickness(0,0,12,0);
+ var navScroll=new C.ScrollViewer{Content=sidebar,VerticalScrollBarVisibility=C.ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=C.ScrollBarVisibility.Disabled};C.DockPanel.SetDock(navScroll,C.Dock.Left);root.Children.Add(navScroll);
  sidebar.Children.Add(Heading("Jellyfin",24));sidebar.Children.Add(Heading("Collection Manager",15));
  Nav("Dashboard",DashboardAsync);
  Nav("Collections",LoadCollections);
@@ -65,6 +66,25 @@ internal sealed class CollectionWindow : W.Window {
  await Run(async()=>{status.Text="Downloading and verifying update...";await updater.Prepare();installing=true;Close();});
  };
  Closed+=(_,_)=>service?.Dispose();
+ }
+ void ApplyTheme(){
+ var style=new W.Style(typeof(C.Button));
+ var template=new C.ControlTemplate(typeof(C.Button));
+ var border=new W.FrameworkElementFactory(typeof(C.Border));border.Name="Surface";
+ border.SetValue(C.Border.CornerRadiusProperty,new W.CornerRadius(9));
+ border.SetBinding(C.Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=System.Windows.Data.RelativeSource.TemplatedParent});
+ var presenter=new W.FrameworkElementFactory(typeof(C.ContentPresenter));
+ presenter.SetValue(W.FrameworkElement.HorizontalAlignmentProperty,W.HorizontalAlignment.Center);
+ presenter.SetValue(W.FrameworkElement.VerticalAlignmentProperty,W.VerticalAlignment.Center);
+ presenter.SetBinding(W.FrameworkElement.MarginProperty,new System.Windows.Data.Binding("Padding"){RelativeSource=System.Windows.Data.RelativeSource.TemplatedParent});
+ border.AppendChild(presenter);template.VisualTree=border;
+ var hover=new W.Trigger{Property=W.UIElement.IsMouseOverProperty,Value=true};hover.Setters.Add(new W.Setter(W.UIElement.OpacityProperty,.86,"Surface"));template.Triggers.Add(hover);
+ var pressed=new W.Trigger{Property=C.Primitives.ButtonBase.IsPressedProperty,Value=true};pressed.Setters.Add(new W.Setter(W.UIElement.OpacityProperty,.65,"Surface"));template.Triggers.Add(pressed);
+ var disabled=new W.Trigger{Property=W.UIElement.IsEnabledProperty,Value=false};disabled.Setters.Add(new W.Setter(W.UIElement.OpacityProperty,.5,"Surface"));template.Triggers.Add(disabled);
+ style.Setters.Add(new W.Setter(C.Control.TemplateProperty,template));style.Setters.Add(new W.Setter(C.Control.BackgroundProperty,Brush("#304E68")));style.Setters.Add(new W.Setter(C.Control.ForegroundProperty,Brush("#FFFFFF")));Resources[typeof(C.Button)]=style;
+ foreach(var type in new[]{typeof(C.TextBox),typeof(C.PasswordBox),typeof(C.ListBox),typeof(C.ComboBox),typeof(C.MenuItem)}){
+ var input=new W.Style(type);input.Setters.Add(new W.Setter(C.Control.ForegroundProperty,Brush("#172333")));input.Setters.Add(new W.Setter(C.Control.BackgroundProperty,Brush("#E8EEF5")));Resources[type]=input;
+ }
  }
  C.TextBlock Heading(string text,int size=28)=>new(){Text=text,FontSize=size,FontWeight=W.FontWeights.SemiBold,Margin=new W.Thickness(8,12,8,12),TextWrapping=W.TextWrapping.Wrap};
  C.Button Button(string text,Func<Task> action){
@@ -206,15 +226,16 @@ internal sealed class CollectionWindow : W.Window {
  status.Text="Checking "+S(item,"Name")+" "+type;
  if(await service.Image(S(item,"Id"),type)==null)missing.Add((S(item,"Id"),S(item,"Name"),type));
  }
- var list=new C.ListBox{Height=420,SelectionMode=C.SelectionMode.Extended};foreach(var row in missing)list.Items.Add(row.Name+" — "+row.Type);body.Children.Add(Heading(missing.Count+" missing images",20));body.Children.Add(list);
+ var list=new C.ListBox{Height=420,SelectionMode=C.SelectionMode.Extended};for(int i=0;i<missing.Count;i++)list.Items.Add(new C.ListBoxItem{Content=missing[i].Name+" — "+missing[i].Type,Tag=i});body.Children.Add(Heading(missing.Count+" missing images",20));body.Children.Add(list);
  body.Children.Add(Button("Select all missing",()=>{list.SelectAll();return Task.CompletedTask;}));
- body.Children.Add(Button("Generate selected local covers",async()=>{
- var indices=list.SelectedItems.Cast<string>().Select(x=>list.Items.IndexOf(x)).ToArray();if(indices.Length==0)return;
- if(W.MessageBox.Show(this,"Generate "+indices.Length+" local title covers? Each image requires approval; existing artwork is skipped.","Confirm",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ var provider=new C.ComboBox{ItemsSource=new[]{"Local title covers","TMDB exact matches"},SelectedIndex=0,Margin=new W.Thickness(6)};body.Children.Add(provider);
+ body.Children.Add(Button("Process selected missing artwork",async()=>{
+ var indices=list.SelectedItems.Cast<C.ListBoxItem>().Select(x=>(int)x.Tag).ToArray();if(indices.Length==0)return;
+ if(W.MessageBox.Show(this,"Process "+indices.Length+" images using "+provider.SelectedItem+"? Each image requires approval; existing artwork is skipped.","Confirm",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
  var report=new List<string>();
  foreach(var i in indices){var row=missing[i];try{
  if(await service.Image(row.Id,row.Type)!=null){report.Add("Already exists: "+row.Name+" "+row.Type);continue;}
- if(await ApproveArtwork(row.Id,row.Type,row.Name,ArtworkProviders.Local(row.Name,row.Type=="Backdrop")))report.Add("Uploaded: "+row.Name+" "+row.Type);else report.Add("Skipped: "+row.Name+" "+row.Type);
+ if(await ApproveArtwork(row.Id,row.Type,row.Name,(provider.SelectedIndex==0?ArtworkProviders.Local(row.Name,row.Type=="Backdrop"):await ArtworkProviders.Tmdb(row.Name,row.Type=="Backdrop",ArtworkProviders.Secret()))))report.Add("Uploaded: "+row.Name+" "+row.Type);else report.Add("Skipped: "+row.Name+" "+row.Type);
  }catch(Exception e){report.Add("Failed: "+row.Name+" — "+e.Message);}}
  W.MessageBox.Show(this,string.Join(Environment.NewLine,report),"Bulk results");await BulkArtwork();
  }));
