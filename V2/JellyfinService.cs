@@ -59,7 +59,7 @@ internal sealed class JellyfinService : IDisposable {
  var wanted=desired.ToHashSet(StringComparer.OrdinalIgnoreCase);
  if(wanted.Count==0)throw new InvalidOperationException("Empty collections are blocked.");
  Directory.CreateDirectory(DataDirectory);
- File.WriteAllText(Path.Combine(DataDirectory,"membership-backup-"+Guid.NewGuid()+".json"),System.Text.Json.JsonSerializer.Serialize(new{Id=id,Name=name,Members=before}));
+ File.WriteAllText(Path.Combine(DataDirectory,"membership-backup-"+Guid.NewGuid()+".json"),System.Text.Json.JsonSerializer.Serialize(new{ServerId=S(await Get("System/Info"),"Id"),Id=id,Name=name,Members=before}));
  foreach(var batch in wanted.Except(before).Chunk(50)){
  using var r=await client.PostAsync("Collections/"+Uri.EscapeDataString(id)+"/Items?Ids="+Uri.EscapeDataString(string.Join(",",batch)),null);r.EnsureSuccessStatusCode();
  }
@@ -89,7 +89,7 @@ internal sealed class JellyfinService : IDisposable {
  if(old.IsSuccessStatusCode){
  var dir=Path.Combine(DataDirectory,"artwork-backups",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
  await File.WriteAllBytesAsync(Path.Combine(dir,"original.image"),await old.Content.ReadAsByteArrayAsync());
- File.WriteAllText(Path.Combine(dir,"metadata.json"),System.Text.Json.JsonSerializer.Serialize(new{Id=id,Type=type,Mime=old.Content.Headers.ContentType?.MediaType}));
+ File.WriteAllText(Path.Combine(dir,"metadata.json"),System.Text.Json.JsonSerializer.Serialize(new{ServerId=S(await Get("System/Info"),"Id"),Id=id,Type=type,Mime=old.Content.Headers.ContentType?.MediaType}));
  }else if(old.StatusCode!=System.Net.HttpStatusCode.NotFound)old.EnsureSuccessStatusCode();
  }
  using var content=new StringContent(Convert.ToBase64String(bytes),Encoding.ASCII,mime);
