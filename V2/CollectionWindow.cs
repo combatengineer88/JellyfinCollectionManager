@@ -1,0 +1,120 @@
+using System.IO;
+using System.Text.Json.Nodes;
+using System.Windows.Media.Imaging;
+using W = System.Windows;
+using C = System.Windows.Controls;
+using M = System.Windows.Media;
+namespace CollectionManager.V2;
+internal sealed class CollectionWindow : W.Window {
+ readonly C.DockPanel root=new();
+ readonly C.StackPanel sidebar=new();
+ readonly C.StackPanel body=new();
+ readonly C.TextBlock status=new(){Text="Disconnected",Margin=new W.Thickness(12)};
+ readonly C.TextBox search=new(){Margin=new W.Thickness(0,8,0,12)};
+ readonly C.WrapPanel cards=new();
+ JellyfinService? service;
+ List<JsonNode> collections=new();
+ bool busy;
+ int generation;
+ static M.Brush Brush(string hex)=>(M.Brush)new M.BrushConverter().ConvertFromString(hex)!;
+ static string S(JsonNode n,string key)=>JellyfinService.S(n,key);
+ public CollectionWindow(){
+ Title="Jellyfin Collection Manager — 2.0 development";Width=1400;Height=900;MinWidth=900;MinHeight=600;
+ Background=Brush("#101822");Foreground=Brush("#E8F2FF");FontFamily=new M.FontFamily("Segoe UI");FontSize=14;
+ Content=root;
+ C.DockPanel.SetDock(status,C.Dock.Bottom);root.Children.Add(status);
+ sidebar.Width=220;sidebar.Background=Brush("#152131");sidebar.Margin=new W.Thickness(0,0,12,0);
+ C.DockPanel.SetDock(sidebar,C.Dock.Left);root.Children.Add(sidebar);
+ sidebar.Children.Add(Heading("Jellyfin",24));sidebar.Children.Add(Heading("Collection Manager",15));
+ Nav("Dashboard",()=>{Dashboard();return Task.CompletedTask;});
+ Nav("Collections",LoadCollections);
+ Nav("Settings",()=>{Settings();return Task.CompletedTask;});
+ var scroll=new C.ScrollViewer{Content=body,VerticalScrollBarVisibility=C.ScrollBarVisibility.Auto};
+ body.Margin=new W.Thickness(20);root.Children.Add(scroll);
+ search.TextChanged+=(_,_)=>RenderCards();
+ Loaded+=async (_,_)=>await Run(async()=>{var c=JellyfinService.LoadConnection();if(c.Key.Length==0){Settings();return;}await Connect(c.Url,c.Key);await LoadCollections();});
+ Closed+=(_,_)=>service?.Dispose();
+ }
+ C.TextBlock Heading(string text,int size=28)=>new(){Text=text,FontSize=size,FontWeight=W.FontWeights.SemiBold,Margin=new W.Thickness(8,12,8,12),TextWrapping=W.TextWrapping.Wrap};
+ C.Button Button(string text,Func<Task> action){
+ var b=new C.Button{Content=text,Padding=new W.Thickness(14,10,14,10),Margin=new W.Thickness(6),Background=Brush("#304E68"),Foreground=Brush("#FFFFFF"),BorderThickness=new W.Thickness(0)};
+ b.Click+=async (_,_)=>await Run(action);return b;
+ }
+ void Nav(string text,Func<Task> action)=>sidebar.Children.Add(Button(text,action));
+ async Task Run(Func<Task> action){
+ if(busy)return;busy=true;root.IsEnabled=false;
+ try{await action();}catch(Exception e){status.Text="Operation failed: "+e.Message;W.MessageBox.Show(this,e.Message,"Jellyfin Collection Manager");}
+ finally{root.IsEnabled=true;busy=false;}
+ }
+ void Page(string title){generation++;body.Children.Clear();body.Children.Add(Heading(title));}
+ async Task Connect(string url,string key){
+ var candidate=new JellyfinService(url,key);
+ try{var info=await candidate.Get("System/Info");service?.Dispose();service=candidate;status.Text="Connected to Jellyfin "+S(info,"Version");}
+ catch{candidate.Dispose();throw;}
+ }
+ void Settings(){
+ Page("Connection settings");var c=JellyfinService.LoadConnection();
+ var url=new C.TextBox{Text=c.Url,Margin=new W.Thickness(8),Padding=new W.Thickness(8)};
+ var key=new C.PasswordBox{Password=c.Key,Margin=new W.Thickness(8),Padding=new W.Thickness(8)};
+ body.Children.Add(Heading("Server URL",16));body.Children.Add(url);body.Children.Add(Heading("API key",16));body.Children.Add(key);
+ body.Children.Add(Button("Test and save connection",async()=>{await Connect(url.Text.Trim(),key.Password.Trim());JellyfinService.SaveConnection(url.Text.Trim(),key.Password.Trim());await LoadCollections();}));
+ }
+ void Dashboard(){
+ Page("Dashboard");body.Children.Add(Heading(collections.Count+" collections loaded",22));
+ body.Children.Add(Button("Refresh collection library",LoadCollections));
+ }
+ async Task LoadCollections(){
+ if(service==null){Settings();return;}
+ collections=await service.Collections();Page("Collections");
+ body.Children.Add(search);body.Children.Add(cards);RenderCards();
+ status.Text=collections.Count+" collections loaded";
+ }
+ void RenderCards(){
+ if(!body.Children.Contains(cards))return;
+ cards.Children.Clear();int g=++generation;
+ foreach(var item in collections.Where(x=>S(x,"Name").Contains(search.Text,StringComparison.OrdinalIgnoreCase)).OrderBy(x=>S(x,"Name"))){
+ var panel=new C.StackPanel{Width=155};
+ var image=new C.Image{Height=220,Stretch=M.Stretch.UniformToFill};
+ panel.Children.Add(image);panel.Children.Add(new C.TextBlock{Text=S(item,"Name"),TextWrapping=W.TextWrapping.Wrap,Margin=new W.Thickness(6),Foreground=Brush("#E8F2FF")});
+ var button=Button("",()=>Edit(item));button.Content=panel;button.Background=Brush("#202E40");cards.Children.Add(button);
+ _=LoadImage(image,S(item,"Id"),g);
+ }
+ }
+ readonly System.Threading.SemaphoreSlim imageSlots=new(4);
+ readonly Dictionary<string,BitmapImage> cache=new();
+ async Task LoadImage(C.Image target,string id,int g){
+ await imageSlots.WaitAsync();
+ try{
+ if(g!=generation||service==null)return;
+ if(!cache.TryGetValue(id,out var bitmap)){
+ var bytes=await service.Image(id);if(bytes==null)return;
+ using var stream=new MemoryStream(bytes);bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();
+ if(cache.Count>=500)cache.Clear();cache[id]=bitmap;
+ }if(g==generation)target.Source=bitmap;
+ }catch{}finally{imageSlots.Release();}
+ }
+ async Task Edit(JsonNode item){
+ if(service==null)return;
+ var id=S(item,"Id");var name=S(item,"Name");
+ var members=await service.Members(id);var original=members.Select(x=>S(x,"Id")).ToArray();
+ var library=await service.Items("IncludeItemTypes=Movie,Series&GroupItemsIntoCollections=false");
+ var selected=members.ToDictionary(x=>S(x,"Id"),x=>S(x,"Name"));
+ Page(name);
+ var lists=new C.Grid();lists.ColumnDefinitions.Add(new C.ColumnDefinition());lists.ColumnDefinitions.Add(new C.ColumnDefinition());
+ var available=new C.ListBox{Height=420,SelectionMode=C.SelectionMode.Extended,DisplayMemberPath="Value"};
+ var current=new C.ListBox{Height=420,SelectionMode=C.SelectionMode.Extended,DisplayMemberPath="Value"};
+ C.Grid.SetColumn(current,1);lists.Children.Add(available);lists.Children.Add(current);
+ var filter=new C.TextBox{Margin=new W.Thickness(6),Padding=new W.Thickness(8)};
+ void Refresh(){available.ItemsSource=library.Where(x=>!selected.ContainsKey(S(x,"Id"))&&S(x,"Name").Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).Select(x=>new KeyValuePair<string,string>(S(x,"Id"),S(x,"Name"))).OrderBy(x=>x.Value).ToArray();current.ItemsSource=selected.OrderBy(x=>x.Value).ToArray();}
+ filter.TextChanged+=(_,_)=>Refresh();
+ body.Children.Add(Heading("Available media / Current members",16));body.Children.Add(filter);body.Children.Add(lists);
+ body.Children.Add(Button("Add selected media",()=>{foreach(var x in available.SelectedItems.Cast<KeyValuePair<string,string>>().ToArray())selected[x.Key]=x.Value;Refresh();return Task.CompletedTask;}));
+ body.Children.Add(Button("Remove selected memberships",()=>{foreach(var x in current.SelectedItems.Cast<KeyValuePair<string,string>>().ToArray())selected.Remove(x.Key);Refresh();return Task.CompletedTask;}));
+ body.Children.Add(Button("Review and save changes",async()=>{
+ var add=selected.Keys.Except(original).Count();var remove=original.Except(selected.Keys).Count();
+ if(W.MessageBox.Show(this,$"Add {add}, remove {remove} memberships? No media files will be deleted. Collection metadata visibility may vary by user.","Confirm",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ await service.SaveMembership(id,name,original,selected.Keys);await LoadCollections();
+ }));
+ body.Children.Add(Button("Cancel and return",LoadCollections));Refresh();
+ }
+}
