@@ -48,8 +48,9 @@ internal sealed class JellyfinService : IDisposable {
  rows=await Items(q+"&UserId="+Uri.EscapeDataString(S(u,"Id")),false);if(rows.Count>0)break;
  }}return rows;
  }
+ static string ImagePath(string id,string type)=>"Items/"+Uri.EscapeDataString(id)+"/Images/"+type+(type=="Backdrop"?"/0":"");
  internal async Task<byte[]?> Image(string id,string type="Primary"){
- using var r=await client.GetAsync("Items/"+Uri.EscapeDataString(id)+"/Images/"+type+"?maxWidth=480");
+ using var r=await client.GetAsync(ImagePath(id,type)+"?maxWidth=480&format=png&tag="+Guid.NewGuid().ToString("N"));
  if(r.StatusCode==System.Net.HttpStatusCode.NotFound)return null;
  r.EnsureSuccessStatusCode();return await r.Content.ReadAsByteArrayAsync();
  }
@@ -85,16 +86,26 @@ internal sealed class JellyfinService : IDisposable {
  internal async Task UploadImage(string id,string type,byte[] bytes,string mime){
  if(type!="Primary"&&type!="Backdrop")throw new ArgumentException("Unsupported artwork type.");
  if(mime!="image/jpeg"&&mime!="image/png")throw new ArgumentException("Unsupported image format.");
- using(var old=await client.GetAsync("Items/"+Uri.EscapeDataString(id)+"/Images/"+type)){
+ byte[]? previous=null;
+ using(var old=await client.GetAsync(ImagePath(id,type))){
  if(old.IsSuccessStatusCode){
  var dir=Path.Combine(DataDirectory,"artwork-backups",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
- await File.WriteAllBytesAsync(Path.Combine(dir,"original.image"),await old.Content.ReadAsByteArrayAsync());
+ previous=await old.Content.ReadAsByteArrayAsync();
+ await File.WriteAllBytesAsync(Path.Combine(dir,"original.image"),previous);
  File.WriteAllText(Path.Combine(dir,"metadata.json"),System.Text.Json.JsonSerializer.Serialize(new{ServerId=S(await Get("System/Info"),"Id"),Id=id,Type=type,Mime=old.Content.Headers.ContentType?.MediaType}));
  }else if(old.StatusCode!=System.Net.HttpStatusCode.NotFound)old.EnsureSuccessStatusCode();
  }
  using var content=new StringContent(Convert.ToBase64String(bytes),Encoding.ASCII,mime);
- using var response=await client.PostAsync("Items/"+Uri.EscapeDataString(id)+"/Images/"+type,content);
+ using var response=await client.PostAsync(ImagePath(id,type),content);
  response.EnsureSuccessStatusCode();
+ for(int attempt=0;attempt<5;attempt++){
+ if(attempt>0)await Task.Delay(800);
+ using var check=await client.GetAsync(ImagePath(id,type)+"?tag="+Guid.NewGuid().ToString("N"));
+ if(!check.IsSuccessStatusCode)continue;
+ var current=await check.Content.ReadAsByteArrayAsync();
+ if(current.SequenceEqual(bytes)||previous==null||!current.SequenceEqual(previous))return;
+ }
+ throw new InvalidOperationException("Jellyfin accepted the upload but the displayed image did not change. Original artwork was backed up. Refresh before retrying.");
  }
  public void Dispose()=>client.Dispose();
 }
