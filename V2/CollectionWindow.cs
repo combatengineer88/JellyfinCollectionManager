@@ -31,6 +31,8 @@ internal sealed class CollectionWindow : W.Window {
  Nav("Smart Collections",SmartCollections);
  Nav("Duplicates",Duplicates);
  Nav("Artwork Manager",ArtworkManager);
+ Nav("Backup & Restore",Backups);
+ Nav("Update Center",Updates);
  Nav("Settings",()=>{Settings();return Task.CompletedTask;});
  var scroll=new C.ScrollViewer{Content=body,VerticalScrollBarVisibility=C.ScrollBarVisibility.Auto};
  body.Margin=new W.Thickness(20);root.Children.Add(scroll);
@@ -158,6 +160,40 @@ internal sealed class CollectionWindow : W.Window {
  left.Children.Add(Button("Replace poster",()=>Replace("Primary")));right.Children.Add(Button("Replace backdrop",()=>Replace("Backdrop")));
  body.Children.Add(Button("Load selected artwork",Refresh));
  if(picker.Items.Count>0){picker.SelectedIndex=0;await Refresh();}
+ }
+ async Task Backups(){
+ Page("Backup & Restore");
+ if(service==null){body.Children.Add(Heading("Connect to Jellyfin first.",16));return;}
+ var dir=JellyfinService.DataDirectory;Directory.CreateDirectory(dir);
+ var list=new C.ListBox{Height=300,ItemsSource=Directory.GetFiles(dir,"membership-backup-*.json").OrderByDescending(File.GetLastWriteTime).ToArray()};
+ body.Children.Add(Heading("Membership backups",18));body.Children.Add(list);
+ body.Children.Add(Button("Restore selected membership",async()=>{
+ if(list.SelectedItem is not string path)return;
+ var data=JsonNode.Parse(File.ReadAllText(path))!;
+ var id=S(data,"Id");var name=S(data,"Name");
+ var wanted=(data["Members"] as JsonArray??new JsonArray()).Select(x=>x?.ToString()??"").Where(x=>x.Length>0).ToArray();
+ var current=(await service.Members(id)).Select(x=>S(x,"Id")).ToArray();
+ if(W.MessageBox.Show(this,"Restore membership for "+name+"? Verify this backup belongs to the connected server.","Confirm",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ await service.SaveMembership(id,name,current,wanted);status.Text="Membership restored and verified.";
+ }));
+ var artRoot=Path.Combine(dir,"artwork-backups");
+ var art=new C.ListBox{Height=220,ItemsSource=Directory.Exists(artRoot)?Directory.GetFiles(artRoot,"metadata.json",SearchOption.AllDirectories):Array.Empty<string>()};
+ body.Children.Add(Heading("Artwork backups",18));body.Children.Add(art);
+ body.Children.Add(Button("Restore selected artwork",async()=>{
+ if(art.SelectedItem is not string path)return;
+ var data=JsonNode.Parse(File.ReadAllText(path))!;
+ if(W.MessageBox.Show(this,"Restore artwork for item "+S(data,"Id")+"? Verify the backup belongs to this server.","Confirm",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ await service.UploadImage(S(data,"Id"),S(data,"Type"),File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(path)!,"original.image")),S(data,"Mime"));cache.Remove(S(data,"Id"));status.Text="Artwork restored.";
+ }));
+ }
+ async Task Updates(){
+ Page("Update Center");
+ body.Children.Add(Heading("Development version — 2.0",20));
+ using var http=new System.Net.Http.HttpClient();http.DefaultRequestHeaders.UserAgent.ParseAdd("JellyfinCollectionManager/2.0");
+ var release=JsonNode.Parse(await http.GetStringAsync("https://api.github.com/repos/combatengineer88/JellyfinCollectionManager/releases/latest"))!;
+ body.Children.Add(Heading("Latest published release: "+S(release,"tag_name"),18));
+ body.Children.Add(new C.TextBlock{Text=S(release,"body"),TextWrapping=W.TextWrapping.Wrap});
+ body.Children.Add(Button("Open official releases",()=>{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://github.com/combatengineer88/JellyfinCollectionManager/releases"){UseShellExecute=true});return Task.CompletedTask;}));
  }
  async Task Edit(JsonNode item){
  if(service==null)return;
