@@ -114,15 +114,15 @@ internal sealed class CollectionWindow : W.Window {
  async Task DashboardAsync(){
  if(service==null){Settings();return;}
  collections=await service.Collections();
- var media=await service.Items("IncludeItemTypes=Movie,Series&GroupItemsIntoCollections=false");
+ var movies=await service.Count("Movie");var series=await service.Count("Series");var episodes=await service.Count("Episode");
  Page("Dashboard");
  var stats=new C.WrapPanel();
- foreach(var stat in new[]{("Collections",collections.Count),("Movies",media.Count(x=>S(x,"Type")=="Movie")),("TV series",media.Count(x=>S(x,"Type")=="Series"))}){
+ foreach(var stat in new[]{("Collections",collections.Count),("Movies",movies),("TV series",series),("Episodes",episodes)}){
  var stack=new C.StackPanel{Width=190};stack.Children.Add(Heading(stat.Item2.ToString("N0"),36));stack.Children.Add(Heading(stat.Item1,16));
  stats.Children.Add(new C.Border{Background=Brush("#202E40"),CornerRadius=new W.CornerRadius(12),Margin=new W.Thickness(6),Padding=new W.Thickness(12),Child=stack});
  }
- body.Children.Add(stats);body.Children.Add(Heading("Quick actions",20));
- var actions=new C.WrapPanel();actions.Children.Add(Button("Browse collections",LoadCollections));actions.Children.Add(Button("Create collection",NewCollection));actions.Children.Add(Button("Find smart collections",SmartCollections));actions.Children.Add(Button("Manage artwork",ArtworkManager));body.Children.Add(actions);
+ body.Children.Add(stats);body.Children.Add(Heading("Server-wide item totals • refreshed "+DateTime.Now.ToString("g"),14));body.Children.Add(Button("Refresh statistics",DashboardAsync));body.Children.Add(Heading("Quick actions",20));
+ var actions=new C.WrapPanel();actions.Children.Add(Button("Browse collections",LoadCollections));actions.Children.Add(Button("Create collection",NewCollection));actions.Children.Add(Button("Find smart collections",SmartCollections));actions.Children.Add(Button("Manage artwork",ArtworkManager));actions.Children.Add(Button("Create backup",Backups));body.Children.Add(actions);
  body.Children.Add(Heading("Collection library",20));var shelf=new C.WrapPanel();body.Children.Add(shelf);int g=generation;
  foreach(var item in collections.OrderBy(x=>S(x,"Name")).Take(12)){
  var panel=new C.StackPanel{Width=135};var image=new C.Image{Height=195,Stretch=M.Stretch.UniformToFill};panel.Children.Add(image);panel.Children.Add(Heading(S(item,"Name"),14));var b=Button("",()=>Edit(item));b.Content=panel;shelf.Children.Add(b);_=LoadImage(image,S(item,"Id"),g);
@@ -341,6 +341,19 @@ internal sealed class CollectionWindow : W.Window {
  Page("Backup & Restore");
  if(service==null){body.Children.Add(Heading("Connect to Jellyfin first.",16));return;}
  var dir=JellyfinService.DataDirectory;Directory.CreateDirectory(dir);
+ var available=await service.Collections();
+ var picker=new C.ListBox{Height=220,SelectionMode=C.SelectionMode.Extended,ItemsSource=available.OrderBy(x=>S(x,"Name")).Select(x=>new C.ListBoxItem{Content=S(x,"Name"),Tag=x}).ToArray()};
+ body.Children.Add(Heading("Create backup",20));body.Children.Add(picker);
+ var includeArt=new C.CheckBox{Content="Include current poster and primary backdrop",IsChecked=true,Foreground=Brush("#E8F2FF"),Margin=new W.Thickness(8)};body.Children.Add(includeArt);
+ body.Children.Add(Button("Select all collections",()=>{picker.SelectAll();return Task.CompletedTask;}));
+ body.Children.Add(Button("Create selected backups",async()=>{
+ var chosen=picker.SelectedItems.Cast<C.ListBoxItem>().Select(x=>(JsonNode)x.Tag).ToArray();
+ if(chosen.Length==0)throw new InvalidOperationException("Select at least one collection.");
+ if(W.MessageBox.Show(this,"Back up "+chosen.Length+" collections locally? No server changes will be made.","Create backup",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ var count=await service.CreateBackup(chosen,includeArt.IsChecked==true,msg=>status.Text=msg);
+ W.MessageBox.Show(this,count+" collection backups completed.","Backup complete");await Backups();
+ }));
+ body.Children.Add(Button("Open backup folder",()=>{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir){UseShellExecute=true});return Task.CompletedTask;}));
  var list=new C.ListBox{Height=300,ItemsSource=Directory.GetFiles(dir,"membership-backup-*.json").OrderByDescending(File.GetLastWriteTime).ToArray()};
  body.Children.Add(Heading("Membership backups",18));body.Children.Add(list);
  body.Children.Add(Button("Restore selected membership",async()=>{
