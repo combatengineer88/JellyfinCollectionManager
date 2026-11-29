@@ -1,0 +1,73 @@
+using System.Net.Http;
+using System.Text.Json.Nodes;
+using System.Security.Cryptography;
+using System.Text;
+using System.IO;
+namespace CollectionManager.V2;
+internal sealed class JellyfinService : IDisposable {
+ readonly HttpClient client;
+ internal static string DataDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"JellyfinCollectionManager");
+ internal static (string Url,string Key) LoadConnection(){
+ var path=Path.Combine(DataDirectory,"connection.json");
+ if(!File.Exists(path))return ("http://localhost:8096","");
+ var v=System.Text.Json.JsonSerializer.Deserialize<string[]>(File.ReadAllText(path))!;
+ return (v[0],Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(v[1]),null,DataProtectionScope.CurrentUser)));
+ }
+ internal static void SaveConnection(string url,string key){
+ Directory.CreateDirectory(DataDirectory);
+ var path=Path.Combine(DataDirectory,"connection.json");
+ File.WriteAllText(path+".tmp",System.Text.Json.JsonSerializer.Serialize(new[]{url,Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(key),null,DataProtectionScope.CurrentUser))}));
+ File.Move(path+".tmp",path,true);
+ }
+ internal JellyfinService(string url,string key){
+ var uri=new Uri(url.TrimEnd('/')+"/");
+ if(uri.Scheme!="https" && !(uri.Scheme=="http"&&uri.IsLoopback))throw new ArgumentException("Use HTTPS or localhost HTTP.");
+ if(string.IsNullOrWhiteSpace(key))throw new ArgumentException("API key required.");
+ client=new HttpClient{BaseAddress=uri,Timeout=TimeSpan.FromMinutes(2)};
+ client.DefaultRequestHeaders.Authorization=new System.Net.Http.Headers.AuthenticationHeaderValue("MediaBrowser","Token=\""+key+"\"");
+ }
+ internal static string S(JsonNode? n,string k)=>n?[k]?.ToString()??"";
+ internal async Task<JsonNode> Get(string path){
+ using var r=await client.GetAsync(path);r.EnsureSuccessStatusCode();return JsonNode.Parse(await r.Content.ReadAsStringAsync())!;
+ }
+ internal async Task<List<JsonNode>> Items(string query,bool recursive=true){
+ var rows=new List<JsonNode>();
+ while(true){
+ var j=await Get("Items?Recursive="+recursive.ToString().ToLowerInvariant()+"&Limit=200&StartIndex="+rows.Count+"&"+query);
+ var a=j["Items"]!.AsArray();if(a.Count==0)break;
+ rows.AddRange(a.OfType<JsonNode>());
+ if(rows.Count>=(j["TotalRecordCount"]?.GetValue<int>()??rows.Count))break;
+ }return rows;
+ }
+ internal Task<List<JsonNode>> Collections()=>Items("IncludeItemTypes=BoxSet");
+ internal async Task<List<JsonNode>> Members(string id){
+ var q="ParentId="+Uri.EscapeDataString(id)+"&GroupItemsIntoCollections=false";
+ var rows=await Items(q,false);
+ if(rows.Count==0){foreach(var u in (await Get("Users")).AsArray().OfType<JsonNode>()){
+ if(!S(u["Policy"],"IsAdministrator").Equals("true",StringComparison.OrdinalIgnoreCase))continue;
+ rows=await Items(q+"&UserId="+Uri.EscapeDataString(S(u,"Id")),false);if(rows.Count>0)break;
+ }}return rows;
+ }
+ internal async Task<byte[]?> Image(string id,string type="Primary"){
+ using var r=await client.GetAsync("Items/"+Uri.EscapeDataString(id)+"/Images/"+type+"?maxWidth=480");
+ if(r.StatusCode==System.Net.HttpStatusCode.NotFound)return null;
+ r.EnsureSuccessStatusCode();return await r.Content.ReadAsByteArrayAsync();
+ }
+ internal async Task SaveMembership(string id,string name,IEnumerable<string> expected,IEnumerable<string> desired){
+ var before=(await Members(id)).Select(x=>S(x,"Id")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+ if(before.Count==0||!before.SetEquals(expected))throw new InvalidOperationException("Membership changed or could not be read. Reload before saving.");
+ var wanted=desired.ToHashSet(StringComparer.OrdinalIgnoreCase);
+ if(wanted.Count==0)throw new InvalidOperationException("Empty collections are blocked.");
+ Directory.CreateDirectory(DataDirectory);
+ File.WriteAllText(Path.Combine(DataDirectory,"membership-backup-"+Guid.NewGuid()+".json"),System.Text.Json.JsonSerializer.Serialize(new{Id=id,Name=name,Members=before}));
+ foreach(var batch in wanted.Except(before).Chunk(50)){
+ using var r=await client.PostAsync("Collections/"+Uri.EscapeDataString(id)+"/Items?Ids="+Uri.EscapeDataString(string.Join(",",batch)),null);r.EnsureSuccessStatusCode();
+ }
+ foreach(var batch in before.Except(wanted).Chunk(50)){
+ using var r=await client.DeleteAsync("Collections/"+Uri.EscapeDataString(id)+"/Items?Ids="+Uri.EscapeDataString(string.Join(",",batch)));r.EnsureSuccessStatusCode();
+ }
+ for(int i=0;i<4;i++){if(i>0)await Task.Delay(1000);if(wanted.SetEquals((await Members(id)).Select(x=>S(x,"Id"))))return;}
+ throw new InvalidOperationException("Membership verification failed. A backup was saved; reload before retrying.");
+ }
+ public void Dispose()=>client.Dispose();
+}
