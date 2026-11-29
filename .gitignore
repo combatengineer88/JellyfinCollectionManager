@@ -1,0 +1,8 @@
+bin/
+obj/
+publish/
+.vs/
+*.user
+connection.json
+*credentials*.json
+*keys*.json
