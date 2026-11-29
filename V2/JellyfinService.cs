@@ -124,9 +124,31 @@ internal sealed class JellyfinService : IDisposable {
  }
  throw new InvalidOperationException("Jellyfin accepted the upload but the displayed image did not change. Original artwork was backed up. Refresh before retrying.");
  }
- internal async Task<int> Count(string type){
- var data=await Get("Items?Recursive=true&IncludeItemTypes="+Uri.EscapeDataString(type)+"&GroupItemsIntoCollections=false&Limit=1&EnableTotalRecordCount=true");
- return data["TotalRecordCount"]?.GetValue<int>()??throw new InvalidOperationException("Server did not return a total for "+type);
+ internal async Task<(int Movies,int Series,int Episodes)> DashboardCounts(IEnumerable<JsonNode> collections,Action<string> progress){
+ var ids=new Dictionary<string,HashSet<string>>(StringComparer.OrdinalIgnoreCase){
+ ["Movie"]=new(StringComparer.OrdinalIgnoreCase),["Series"]=new(StringComparer.OrdinalIgnoreCase),["Episode"]=new(StringComparer.OrdinalIgnoreCase)};
+ void Add(JsonNode item){var type=S(item,"Type");var id=S(item,"Id");if(id.Length>0&&ids.TryGetValue(type,out var set))set.Add(id);}
+ async Task Scan(string query){
+ int offset=0;var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+ while(true){
+ var result=await Get("Items?Recursive=true&GroupItemsIntoCollections=false&CollapseBoxSetItems=false&EnableTotalRecordCount=false&SortBy=Id&Limit=200&StartIndex="+offset+"&"+query);
+ var page=result["Items"]!.AsArray().OfType<JsonNode>().ToArray();if(page.Length==0)break;
+ int fresh=0;foreach(var item in page){if(seen.Add(S(item,"Id")))fresh++;Add(item);}
+ if(fresh==0)throw new InvalidOperationException("Jellyfin returned a repeated statistics page.");
+ offset+=page.Length;
+ }
+ }
+ var folders=(await Get("Library/VirtualFolders")).AsArray().OfType<JsonNode>().Where(x=>S(x,"ItemId").Length>0).ToArray();
+ foreach(var type in ids.Keys){
+ progress("Counting individual "+type+" items...");
+ await Scan("IncludeItemTypes="+type);
+ foreach(var folder in folders)await Scan("IncludeItemTypes="+type+"&ParentId="+Uri.EscapeDataString(S(folder,"ItemId")));
+ }
+ foreach(var collection in collections){
+ progress("Checking collection members: "+S(collection,"Name"));
+ foreach(var member in await Members(S(collection,"Id")))Add(member);
+ }
+ return (ids["Movie"].Count,ids["Series"].Count,ids["Episode"].Count);
  }
  internal async Task<int> CreateBackup(IEnumerable<JsonNode> items,bool artwork,Action<string> progress){
  var sid=S(await Get("System/Info"),"Id");if(string.IsNullOrWhiteSpace(sid))throw new InvalidOperationException("Server identity unavailable.");
