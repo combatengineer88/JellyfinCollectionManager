@@ -69,5 +69,12 @@ internal sealed class JellyfinService : IDisposable {
  for(int i=0;i<4;i++){if(i>0)await Task.Delay(1000);if(wanted.SetEquals((await Members(id)).Select(x=>S(x,"Id"))))return;}
  throw new InvalidOperationException("Membership verification failed. A backup was saved; reload before retrying.");
  }
+ internal async Task UploadImage(string id,string type,byte[] bytes,string mime){
+ if(type!="Primary"&&type!="Backdrop")throw new ArgumentException("Unsupported artwork type.");
+ if(mime!="image/jpeg"&&mime!="image/png")throw new ArgumentException("Unsupported image format.");
+ using var content=new StringContent(Convert.ToBase64String(bytes),Encoding.ASCII,mime);
+ using var response=await client.PostAsync("Items/"+Uri.EscapeDataString(id)+"/Images/"+type,content);
+ response.EnsureSuccessStatusCode();
+ }
  public void Dispose()=>client.Dispose();
 }
