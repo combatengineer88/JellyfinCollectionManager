@@ -124,5 +124,32 @@ internal sealed class JellyfinService : IDisposable {
  }
  throw new InvalidOperationException("Jellyfin accepted the upload but the displayed image did not change. Original artwork was backed up. Refresh before retrying.");
  }
+ internal async Task<int> Count(string type){
+ var data=await Get("Items?Recursive=true&IncludeItemTypes="+Uri.EscapeDataString(type)+"&GroupItemsIntoCollections=false&Limit=1&EnableTotalRecordCount=true");
+ return data["TotalRecordCount"]?.GetValue<int>()??throw new InvalidOperationException("Server did not return a total for "+type);
+ }
+ internal async Task<int> CreateBackup(IEnumerable<JsonNode> items,bool artwork,Action<string> progress){
+ var sid=S(await Get("System/Info"),"Id");if(string.IsNullOrWhiteSpace(sid))throw new InvalidOperationException("Server identity unavailable.");
+ var count=0;
+ foreach(var item in items){
+ var id=S(item,"Id");var name=S(item,"Name");progress("Backing up "+name);
+ var members=(await Members(id)).Select(x=>S(x,"Id")).Where(x=>x.Length>0).Distinct().ToArray();
+ if(members.Length==0)throw new InvalidOperationException("Cannot verify membership for "+name+". Earlier completed backups are retained.");
+ Directory.CreateDirectory(DataDirectory);
+ File.WriteAllText(Path.Combine(DataDirectory,"membership-backup-"+Guid.NewGuid()+".json"),System.Text.Json.JsonSerializer.Serialize(new{ServerId=sid,Id=id,Name=name,Members=members,CreatedUtc=DateTime.UtcNow}));
+ if(artwork)foreach(var type in new[]{"Primary","Backdrop"}){
+ using var response=await client.GetAsync(ImagePath(id,type));
+ if(response.StatusCode==System.Net.HttpStatusCode.NotFound)continue;
+ response.EnsureSuccessStatusCode();
+ var mime=response.Content.Headers.ContentType?.MediaType;
+ if(mime!="image/png"&&mime!="image/jpeg")throw new InvalidOperationException("Unsupported backup image format for "+name);
+ var folder=Path.Combine(DataDirectory,"artwork-backups",Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
+ await File.WriteAllBytesAsync(Path.Combine(folder,"original.image"),await response.Content.ReadAsByteArrayAsync());
+ File.WriteAllText(Path.Combine(folder,"metadata.json"),System.Text.Json.JsonSerializer.Serialize(new{ServerId=sid,Id=id,Name=name,Type=type,Mime=mime,CreatedUtc=DateTime.UtcNow}));
+ }
+ count++;
+ }
+ return count;
+ }
  public void Dispose()=>client.Dispose();
 }
