@@ -15,6 +15,11 @@ internal static class CollectionAnalysis {
  }
  foreach(var item in media){
  var id=S(item,"Id");
+ if(S(item,"Type")=="Movie"){
+ var title=S(item,"Name");var match=System.Text.RegularExpressions.Regex.Match(title,@"^(.+?)(?::\s+|\s+[-–]\s+|\s+(?:Part\s+)?(?:[2-9]|II|III|IV|VI|VII|VIII|IX|X)\b)",System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+ if(match.Success&&match.Groups[1].Value.Trim().Length>=4)Add("Franchise candidate",match.Groups[1].Value.Trim()+" Collection",id);
+ foreach(var tag in Values(item["Tags"]))if(tag.EndsWith(" Collection",StringComparison.OrdinalIgnoreCase)||tag.EndsWith(" Franchise",StringComparison.OrdinalIgnoreCase))Add("Franchise candidate",tag,id);
+ }
  foreach(var genre in Values(item["Genres"]))Add("Genre",genre,id);
  foreach(var studio in Values(item["Studios"]))Add("Studio",studio,id);
  foreach(var tag in Values(item["Tags"]))Add("Tag",tag,id);
@@ -23,7 +28,7 @@ internal static class CollectionAnalysis {
  }
  if(int.TryParse(S(item,"ProductionYear"),out int year)&&year>=1880&&year<=2100)Add("Decade",(year/10*10)+"s",id);
  }
- return groups.Where(x=>x.Value.Count>=minimum).Select(x=>new Suggestion(x.Key.Name,x.Key.Category,x.Value.OrderBy(v=>v).ToArray())).OrderBy(x=>x.Category).ThenBy(x=>x.Name).ToList();
+ return groups.Where(x=>x.Value.Count>=(x.Key.Category=="Franchise candidate"?2:minimum)).Select(x=>new Suggestion(x.Key.Name,x.Key.Category,x.Value.OrderBy(v=>v).ToArray())).OrderBy(x=>x.Category).ThenBy(x=>x.Name).ToList();
  }
  internal static List<Overlap> Duplicates(IEnumerable<(string Name,string[] Members)> source,double threshold=.65){
  var rows=source.Select(x=>(x.Name,Ids:x.Members.ToHashSet(StringComparer.OrdinalIgnoreCase))).ToArray();
