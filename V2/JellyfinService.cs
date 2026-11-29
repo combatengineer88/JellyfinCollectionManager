@@ -49,7 +49,6 @@ internal sealed class JellyfinService : IDisposable {
  }}return rows;
  }
  static string ImagePath(string id,string type)=>"Items/"+Uri.EscapeDataString(id)+"/Images/"+type+(type=="Backdrop"?"/0":"");
- static string ImagePath(string id,string type)=>"Items/"+Uri.EscapeDataString(id)+"/Images/"+type+(type=="Backdrop"?"/0":"");
  internal async Task<byte[]?> Image(string id,string type="Primary"){
  using var r=await client.GetAsync(ImagePath(id,type)+"?maxWidth=480&format=png&tag="+Guid.NewGuid().ToString("N"));
  if(r.StatusCode==System.Net.HttpStatusCode.NotFound)return null;
