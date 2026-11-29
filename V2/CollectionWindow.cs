@@ -28,6 +28,8 @@ internal sealed class CollectionWindow : W.Window {
  sidebar.Children.Add(Heading("Jellyfin",24));sidebar.Children.Add(Heading("Collection Manager",15));
  Nav("Dashboard",()=>{Dashboard();return Task.CompletedTask;});
  Nav("Collections",LoadCollections);
+ Nav("Smart Collections",SmartCollections);
+ Nav("Duplicates",Duplicates);
  Nav("Settings",()=>{Settings();return Task.CompletedTask;});
  var scroll=new C.ScrollViewer{Content=body,VerticalScrollBarVisibility=C.ScrollBarVisibility.Auto};
  body.Margin=new W.Thickness(20);root.Children.Add(scroll);
@@ -92,6 +94,32 @@ internal sealed class CollectionWindow : W.Window {
  if(cache.Count>=500)cache.Clear();cache[id]=bitmap;
  }if(g==generation)target.Source=bitmap;
  }catch{}finally{imageSlots.Release();}
+ }
+ async Task SmartCollections(){
+ if(service==null){Settings();return;}
+ var media=await service.Items("IncludeItemTypes=Movie,Series&Fields=Genres,Studios,Tags,People&GroupItemsIntoCollections=false");
+ var suggestions=CollectionAnalysis.Suggest(media);
+ Page("Smart Collections");
+ var category=new C.ComboBox{Margin=new W.Thickness(6),ItemsSource=new[]{"All","Genre","Studio","Actor","Director","Decade","Tag"},SelectedIndex=0};
+ var list=new C.ListBox{Height=460};
+ var detail=new C.TextBlock{TextWrapping=W.TextWrapping.Wrap,Margin=new W.Thickness(8)};
+ var names=media.GroupBy(x=>S(x,"Id")).ToDictionary(x=>x.Key,x=>S(x.First(),"Name"));
+ void Refresh(){list.ItemsSource=suggestions.Where(x=>category.SelectedIndex==0||x.Category==(string)category.SelectedItem).Select(x=>new C.ListBoxItem{Content=x.Name+" — "+x.Category+" ("+x.Members.Length+")",Tag=x}).ToArray();}
+ category.SelectionChanged+=(_,_)=>Refresh();
+ list.SelectionChanged+=(_,_)=>{if(list.SelectedItem is C.ListBoxItem row&&row.Tag is CollectionAnalysis.Suggestion suggestion)detail.Text=string.Join(" • ",suggestion.Members.Select(id=>names.GetValueOrDefault(id,id)));else detail.Text="";};
+ body.Children.Add(category);body.Children.Add(list);body.Children.Add(Heading("Membership preview",16));body.Children.Add(detail);Refresh();
+ }
+ async Task Duplicates(){
+ if(service==null){Settings();return;}
+ var rows=await service.Collections();
+ var sets=new List<(string Name,string[] Members)>();
+ foreach(var item in rows){status.Text="Checking "+S(item,"Name");var members=await service.Members(S(item,"Id"));if(members.Count>0)sets.Add((S(item,"Name"),members.Select(x=>S(x,"Id")).ToArray()));}
+ Page("Duplicate and overlapping collections");
+ var matches=CollectionAnalysis.Duplicates(sets);
+ body.Children.Add(Heading(matches.Count+" potential matches",18));
+ body.Children.Add(new C.TextBlock{Text="Read-only analysis. Collections with unavailable membership are excluded.",TextWrapping=W.TextWrapping.Wrap});
+ foreach(var match in matches)body.Children.Add(Heading(match.First+" / "+match.Second+" — "+match.Similarity.ToString("P0")+" overlap ("+match.Shared+" shared)",16));
+ status.Text="Duplicate analysis complete: "+sets.Count+" collections checked.";
  }
  async Task Edit(JsonNode item){
  if(service==null)return;
