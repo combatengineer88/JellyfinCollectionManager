@@ -53,7 +53,17 @@ internal sealed class CollectionWindow : W.Window {
  search.TextChanged+=(_,_)=>RenderCards();
  Loaded+=async (_,_)=>await Run(async()=>{var c=JellyfinService.LoadConnection();if(c.Key.Length==0){Settings();return;}await Connect(c.Url,c.Key);collections=await service!.Collections();await DashboardAsync();});
  Loaded+=async (_,_)=>{try{if(await updater.Check())status.Text="Update available: "+updater.Available;}catch{}};
- Closing+=(_,e)=>{if(busy&&!installing)e.Cancel=true;else if(!DiscardDraft())e.Cancel=true;};
+ Closing+=async (_,e)=>{
+ if(installing)return;
+ if(busy){e.Cancel=true;return;}
+ if(!DiscardDraft()){e.Cancel=true;return;}
+ if(updater.Available.Length==0)return;
+ var choice=W.MessageBox.Show(this,"Install "+updater.Available+" before exiting and restart?","Update available",W.MessageBoxButton.YesNoCancel);
+ if(choice==W.MessageBoxResult.Cancel){e.Cancel=true;return;}
+ if(choice==W.MessageBoxResult.No)return;
+ e.Cancel=true;
+ await Run(async()=>{status.Text="Downloading and verifying update...";await updater.Prepare();installing=true;Close();});
+ };
  Closed+=(_,_)=>service?.Dispose();
  }
  C.TextBlock Heading(string text,int size=28)=>new(){Text=text,FontSize=size,FontWeight=W.FontWeights.SemiBold,Margin=new W.Thickness(8,12,8,12),TextWrapping=W.TextWrapping.Wrap};
@@ -183,7 +193,10 @@ internal sealed class CollectionWindow : W.Window {
  var preview=new W.Window{Owner=this,Title="Approve "+type+" — "+name,Width=680,Height=620,WindowStartupLocation=W.WindowStartupLocation.CenterOwner};
  var panel=new C.DockPanel();var approve=new C.Button{Content="Approve and upload (existing artwork backed up)",Padding=new W.Thickness(12)};C.DockPanel.SetDock(approve,C.Dock.Bottom);panel.Children.Add(approve);panel.Children.Add(new C.Image{Source=bitmap,Stretch=M.Stretch.Uniform});preview.Content=panel;approve.Click+=(_,_)=>preview.DialogResult=true;
  if(preview.ShowDialog()!=true)return false;
- var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bitmap));using var ms=new MemoryStream();encoder.Save(ms);
+ int width=type=="Backdrop"?1280:800,height=type=="Backdrop"?720:1200;
+ var visual=new M.DrawingVisual();using(var dc=visual.RenderOpen()){dc.DrawRectangle(M.Brushes.Black,null,new W.Rect(0,0,width,height));double scale=Math.Min((double)width/bitmap.PixelWidth,(double)height/bitmap.PixelHeight);double w=bitmap.PixelWidth*scale,h=bitmap.PixelHeight*scale;dc.DrawImage(bitmap,new W.Rect((width-w)/2,(height-h)/2,w,h));}
+ var target=new RenderTargetBitmap(width,height,96,96,M.PixelFormats.Pbgra32);target.Render(visual);
+ var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(target));using var ms=new MemoryStream();encoder.Save(ms);
  await service!.UploadImage(id,type,ms.ToArray(),"image/png");cache.Remove(id);return true;
  }
  async Task BulkArtwork(){
@@ -246,6 +259,13 @@ internal sealed class CollectionWindow : W.Window {
  body.Children.Add(Button("Open TPDb search",()=>{System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("https://theposterdb.com/search?term="+Uri.EscapeDataString(Name())){UseShellExecute=true});return Task.CompletedTask;}));
  body.Children.Add(Heading("Direct image URL (TPDb or other HTTPS image)",14));body.Children.Add(url);
  body.Children.Add(Button("Preview URL artwork",async()=>{if(await ApproveArtwork(Id(),Kind(),Name(),await ArtworkProviders.Download(url.Text.Trim())))await Refresh();}));
+  var aiKey=new C.PasswordBox{Password=ArtworkProviders.Secret(provider:"openai"),Margin=new W.Thickness(6)};
+ body.Children.Add(Heading("Optional OpenAI image API (paid)",14));body.Children.Add(aiKey);
+ body.Children.Add(Button("Save OpenAI key",()=>{ArtworkProviders.Secret(aiKey.Password.Trim(),"openai");return Task.CompletedTask;}));
+ body.Children.Add(Button("Generate original AI artwork",async()=>{
+ if(W.MessageBox.Show(this,"Send this collection name to OpenAI and generate one image? API charges may apply.","Confirm paid request",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ if(await ApproveArtwork(Id(),Kind(),Name(),await ArtworkProviders.Generate(Name(),Kind()=="Backdrop",aiKey.Password.Trim())))await Refresh();
+ }));
  body.Children.Add(Button("Generate free local title cover",async()=>{if(await ApproveArtwork(Id(),Kind(),Name(),ArtworkProviders.Local(Name(),Kind()=="Backdrop")))await Refresh();}));
  if(picker.Items.Count>0){picker.SelectedIndex=0;await Refresh();}
  }
