@@ -30,6 +30,7 @@ internal sealed class CollectionWindow : W.Window {
  Nav("Collections",LoadCollections);
  Nav("Smart Collections",SmartCollections);
  Nav("Duplicates",Duplicates);
+ Nav("Artwork Manager",ArtworkManager);
  Nav("Settings",()=>{Settings();return Task.CompletedTask;});
  var scroll=new C.ScrollViewer{Content=body,VerticalScrollBarVisibility=C.ScrollBarVisibility.Auto};
  body.Margin=new W.Thickness(20);root.Children.Add(scroll);
@@ -120,6 +121,38 @@ internal sealed class CollectionWindow : W.Window {
  body.Children.Add(new C.TextBlock{Text="Read-only analysis. Collections with unavailable membership are excluded.",TextWrapping=W.TextWrapping.Wrap});
  foreach(var match in matches)body.Children.Add(Heading(match.First+" / "+match.Second+" — "+match.Similarity.ToString("P0")+" overlap ("+match.Shared+" shared)",16));
  status.Text="Duplicate analysis complete: "+sets.Count+" collections checked.";
+ }
+ static BitmapImage Decode(byte[] bytes){
+ using var stream=new MemoryStream(bytes);var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;bitmap.StreamSource=stream;bitmap.EndInit();bitmap.Freeze();return bitmap;
+ }
+ async Task ArtworkManager(){
+ if(service==null){Settings();return;}
+ collections=await service.Collections();Page("Artwork Manager");
+ var picker=new C.ComboBox{ItemsSource=collections.OrderBy(x=>S(x,"Name")).Select(x=>new C.ComboBoxItem{Content=S(x,"Name"),Tag=S(x,"Id")}).ToArray(),Margin=new W.Thickness(6)};
+ body.Children.Add(picker);
+ var gallery=new C.Grid();gallery.ColumnDefinitions.Add(new C.ColumnDefinition{Width=new W.GridLength(1,W.GridUnitType.Star)});gallery.ColumnDefinitions.Add(new C.ColumnDefinition{Width=new W.GridLength(2,W.GridUnitType.Star)});
+ var poster=new C.Image{Height=360,Stretch=M.Stretch.Uniform};var backdrop=new C.Image{Height=360,Stretch=M.Stretch.Uniform};
+ var left=new C.StackPanel();var right=new C.StackPanel();left.Children.Add(Heading("Poster",18));left.Children.Add(poster);right.Children.Add(Heading("Backdrop",18));right.Children.Add(backdrop);
+ C.Grid.SetColumn(right,1);gallery.Children.Add(left);gallery.Children.Add(right);body.Children.Add(gallery);
+ string Id()=>picker.SelectedItem is C.ComboBoxItem row?(string)row.Tag:throw new InvalidOperationException("Select a collection.");
+ async Task Refresh(){
+ var id=Id();poster.Source=null;backdrop.Source=null;
+ var p=await service.Image(id,"Primary");var b=await service.Image(id,"Backdrop");
+ if(p!=null)poster.Source=Decode(p);if(b!=null)backdrop.Source=Decode(b);
+ }
+ async Task Replace(string type){
+ var id=Id();var dialog=new Microsoft.Win32.OpenFileDialog{Filter="Images|*.jpg;*.jpeg;*.png"};
+ if(dialog.ShowDialog(this)!=true)return;
+ var bytes=File.ReadAllBytes(dialog.FileName);var bitmap=Decode(bytes);
+ var preview=new W.Window{Owner=this,Title="Confirm "+type+" replacement",Width=680,Height=520,WindowStartupLocation=W.WindowStartupLocation.CenterOwner};
+ var panel=new C.DockPanel();var confirm=new C.Button{Content="Upload artwork",Padding=new W.Thickness(12)};C.DockPanel.SetDock(confirm,C.Dock.Bottom);panel.Children.Add(confirm);panel.Children.Add(new C.Image{Source=bitmap,Stretch=M.Stretch.Uniform});preview.Content=panel;confirm.Click+=(_,_)=>preview.DialogResult=true;
+ if(preview.ShowDialog()!=true)return;
+ var mime=Path.GetExtension(dialog.FileName).Equals(".png",StringComparison.OrdinalIgnoreCase)?"image/png":"image/jpeg";
+ await service.UploadImage(id,type,bytes,mime);cache.Remove(id);await Refresh();status.Text="Artwork uploaded.";
+ }
+ left.Children.Add(Button("Replace poster",()=>Replace("Primary")));right.Children.Add(Button("Replace backdrop",()=>Replace("Backdrop")));
+ body.Children.Add(Button("Load selected artwork",Refresh));
+ if(picker.Items.Count>0){picker.SelectedIndex=0;await Refresh();}
  }
  async Task Edit(JsonNode item){
  if(service==null)return;
