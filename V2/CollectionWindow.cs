@@ -108,7 +108,12 @@ internal sealed class CollectionWindow : W.Window {
  void Refresh(){list.ItemsSource=suggestions.Where(x=>category.SelectedIndex==0||x.Category==(string)category.SelectedItem).Select(x=>new C.ListBoxItem{Content=x.Name+" — "+x.Category+" ("+x.Members.Length+")",Tag=x}).ToArray();}
  category.SelectionChanged+=(_,_)=>Refresh();
  list.SelectionChanged+=(_,_)=>{if(list.SelectedItem is C.ListBoxItem row&&row.Tag is CollectionAnalysis.Suggestion suggestion)detail.Text=string.Join(" • ",suggestion.Members.Select(id=>names.GetValueOrDefault(id,id)));else detail.Text="";};
- body.Children.Add(category);body.Children.Add(list);body.Children.Add(Heading("Membership preview",16));body.Children.Add(detail);Refresh();
+ body.Children.Add(category);body.Children.Add(list);body.Children.Add(Heading("Membership preview",16));body.Children.Add(detail);
+ body.Children.Add(Button("Create selected collection",async()=>{
+ if(list.SelectedItem is not C.ListBoxItem row||row.Tag is not CollectionAnalysis.Suggestion suggestion)throw new InvalidOperationException("Select a suggestion first.");
+ if(W.MessageBox.Show(this,"Create "+suggestion.Name+" with "+suggestion.Members.Length+" members? Collection metadata may be visible to restricted users.","Confirm",W.MessageBoxButton.YesNo)!=W.MessageBoxResult.Yes)return;
+ await service.CreateCollection(suggestion.Name,suggestion.Members);await LoadCollections();
+ }));Refresh();
  }
  async Task Duplicates(){
  if(service==null){Settings();return;}
