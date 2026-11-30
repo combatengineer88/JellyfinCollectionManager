@@ -24,7 +24,7 @@ internal sealed class CollectionWindow : W.Window {
  static M.Brush Brush(string hex)=>(M.Brush)new M.BrushConverter().ConvertFromString(hex)!;
  static string S(JsonNode n,string key)=>JellyfinService.S(n,key);
  public CollectionWindow(){
- Title="Jellyfin Collection Manager — 2.0.0";Width=1400;Height=900;MinWidth=900;MinHeight=600;
+ Title="Jellyfin Collection Manager — v"+updater.Installed;Width=1400;Height=900;MinWidth=900;MinHeight=600;
  Background=Brush("#101822");Foreground=Brush("#E8F2FF");FontFamily=new M.FontFamily("Segoe UI");FontSize=14;
  Content=root;
  ApplyTheme();
@@ -32,6 +32,7 @@ internal sealed class CollectionWindow : W.Window {
  C.DockPanel.SetDock(menu,C.Dock.Top);root.Children.Add(menu);
  void MenuGroup(string label,params (string Name,Func<Task> Action)[] entries){var group=new C.MenuItem{Header=label};foreach(var entry in entries){var item=new C.MenuItem{Header=entry.Name};item.Click+=async (_,_)=>await Run(async()=>{if(DiscardDraft())await entry.Action();});group.Items.Add(item);}menu.Items.Add(group);}
  MenuGroup("File",("New collection",NewCollection),("Refresh",LoadCollections));
+ var fileMenu=(C.MenuItem)menu.Items[0];fileMenu.Items.Add(new C.Separator());var exit=new C.MenuItem{Header="Exit"};exit.Click+=(_,_)=>Close();fileMenu.Items.Add(exit);
  MenuGroup("Tools",("Smart collections",SmartCollections),("Duplicates",Duplicates),("Artwork",ArtworkManager),("Backup & restore",Backups));
  MenuGroup("Settings",("Connection",()=>{Settings();return Task.CompletedTask;}),("Updates",Updates));
  C.DockPanel.SetDock(status,C.Dock.Bottom);root.Children.Add(status);
@@ -45,7 +46,6 @@ internal sealed class CollectionWindow : W.Window {
  Nav("Duplicates",Duplicates);
  Nav("Artwork Manager",ArtworkManager);
  Nav("Bulk Artwork",BulkArtwork);
- Nav("ChatGPT Artwork",ChatArtwork);
  Nav("Backup & Restore",Backups);
  Nav("Update Center",Updates);
  Nav("Settings",()=>{Settings();return Task.CompletedTask;});
