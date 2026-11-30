@@ -1,7 +1,7 @@
 name: Windows build
 on:
   push:
-    branches: [main, v2-rework]
+    branches: [main, v2-rework, v2.0.1-library-scope]
     tags: ['v*']
   workflow_dispatch:
 permissions:
