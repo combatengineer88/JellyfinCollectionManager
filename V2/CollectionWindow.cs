@@ -128,9 +128,30 @@ internal sealed class CollectionWindow : W.Window {
  var panel=new C.StackPanel{Width=135};var image=new C.Image{Height=195,Stretch=M.Stretch.UniformToFill};panel.Children.Add(image);panel.Children.Add(Heading(S(item,"Name"),14));var b=Button("",()=>Edit(item));b.Content=panel;shelf.Children.Add(b);_=LoadImage(image,S(item,"Id"),g);
  }
  }
+ async Task<List<JsonNode>?> SelectLibraryMedia(string fields=""){
+ if(service==null)return null;
+ var folders=(await service.Get("Library/VirtualFolders")).AsArray().OfType<JsonNode>().Where(x=>S(x,"ItemId").Length>0).OrderBy(x=>S(x,"Name")).ToArray();
+ var dialog=new W.Window{Owner=this,Title="Select libraries to include",Width=560,Height=540,WindowStartupLocation=W.WindowStartupLocation.CenterOwner,Background=Brush("#101822"),Foreground=Brush("#E8F2FF")};
+ var panel=new C.DockPanel{Margin=new W.Thickness(16)};var footer=new C.StackPanel();C.DockPanel.SetDock(footer,C.Dock.Bottom);panel.Children.Add(footer);
+ var note=new C.TextBlock{Text="Only checked libraries will supply titles. Leave private or hidden libraries unchecked. This does not change Jellyfin user permissions.",TextWrapping=W.TextWrapping.Wrap,Margin=new W.Thickness(6)};C.DockPanel.SetDock(note,C.Dock.Top);panel.Children.Add(note);
+ var checks=new C.StackPanel();var options=folders.Select(x=>new C.CheckBox{Content=S(x,"Name"),Tag=S(x,"ItemId"),Foreground=Brush("#E8F2FF"),Margin=new W.Thickness(8),IsChecked=false}).ToArray();foreach(var option in options)checks.Children.Add(option);
+ panel.Children.Add(new C.ScrollViewer{Content=checks,VerticalScrollBarVisibility=C.ScrollBarVisibility.Auto});
+ var all=new C.Button{Content="Select all libraries",Margin=new W.Thickness(4)};all.Click+=(_,_)=>{foreach(var option in options)option.IsChecked=true;};footer.Children.Add(all);
+ var none=new C.Button{Content="Clear selection",Margin=new W.Thickness(4)};none.Click+=(_,_)=>{foreach(var option in options)option.IsChecked=false;};footer.Children.Add(none);
+ var go=new C.Button{Content="Scan selected libraries",Margin=new W.Thickness(4),IsDefault=true};go.Click+=(_,_)=>{if(!options.Any(x=>x.IsChecked==true)){W.MessageBox.Show(dialog,"Select at least one library.");return;}dialog.DialogResult=true;};footer.Children.Add(go);
+ var cancel=new C.Button{Content="Cancel",IsCancel=true,Margin=new W.Thickness(4)};footer.Children.Add(cancel);dialog.Content=panel;
+ if(dialog.ShowDialog()!=true)return null;
+ var result=new Dictionary<string,JsonNode>(StringComparer.OrdinalIgnoreCase);
+ foreach(var option in options.Where(x=>x.IsChecked==true)){
+ status.Text="Scanning "+option.Content;
+ var rows=await service.Items("ParentId="+Uri.EscapeDataString((string)option.Tag)+"&IncludeItemTypes=Movie,Series&GroupItemsIntoCollections=false&CollapseBoxSetItems=false"+fields);
+ foreach(var row in rows){var id=S(row,"Id");if(id.Length>0&&(S(row,"Type")=="Movie"||S(row,"Type")=="Series"))result[id]=row;}
+ }
+ return result.Values.ToList();
+ }
  async Task NewCollection(){
  if(service==null){Settings();return;}
- var media=await service.Items("IncludeItemTypes=Movie,Series&GroupItemsIntoCollections=false");
+ var media=await SelectLibraryMedia();if(media==null)return;
  Page("Create collection");var name=new C.TextBox{Margin=new W.Thickness(6)};var filter=new C.TextBox{Margin=new W.Thickness(6)};var list=new C.ListBox{Height=450,SelectionMode=C.SelectionMode.Extended,DisplayMemberPath="Value"};var chosen=new Dictionary<string,string>();
  var count=Heading("0 selected",16);
  void Refresh(){list.ItemsSource=media.Where(x=>S(x,"Name").Contains(filter.Text,StringComparison.OrdinalIgnoreCase)).Select(x=>new KeyValuePair<string,string>(S(x,"Id"),S(x,"Name"))).OrderBy(x=>x.Value).ToArray();count.Text=chosen.Count+" selected";}
@@ -176,7 +197,7 @@ internal sealed class CollectionWindow : W.Window {
  }
  async Task SmartCollections(){
  if(service==null){Settings();return;}
- var media=await service.Items("IncludeItemTypes=Movie,Series&Fields=Genres,Studios,Tags,People&GroupItemsIntoCollections=false");
+ var media=await SelectLibraryMedia("&Fields=Genres,Studios,Tags,People");if(media==null)return;
  var suggestions=CollectionAnalysis.Suggest(media);
  Page("Smart Collections");
  var category=new C.ComboBox{Margin=new W.Thickness(6),ItemsSource=new[]{"All","Genre","Studio","Actor","Director","Decade","Tag","Franchise candidate"},SelectedIndex=0};
