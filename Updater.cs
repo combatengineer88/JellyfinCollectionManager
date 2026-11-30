@@ -13,6 +13,7 @@ internal sealed class Updater {
  public string Installed => Assembly.GetExecutingAssembly().GetName().Version!.ToString(3);
  public Updater(){http.DefaultRequestHeaders.UserAgent.ParseAdd("JellyfinCollectionManager/"+Installed);}
  public async Task<bool> Check(){
+ download=null;checksum=null;Available="";
  using var response=await http.GetAsync("https://api.github.com/repos/"+Repo+"/releases/latest");
  if(response.StatusCode==System.Net.HttpStatusCode.NotFound)return false;
  response.EnsureSuccessStatusCode();
@@ -25,12 +26,14 @@ internal sealed class Updater {
  if(name==Asset)download=url;if(name==Asset+".sha256")checksum=url;
  }
  if(download==null||checksum==null)return false;
+ if(!download.StartsWith("https://github.com/"+Repo+"/releases/download/",StringComparison.OrdinalIgnoreCase)||!checksum.StartsWith("https://github.com/"+Repo+"/releases/download/",StringComparison.OrdinalIgnoreCase))return false;
  Available=tag;return true;
  }
  public async Task Prepare(){
  if(download==null||checksum==null)throw new InvalidOperationException("No verified release available.");
  var exe=Environment.ProcessPath??throw new InvalidOperationException("Executable path unavailable.");
  if(!exe.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))throw new InvalidOperationException("Installed executable required.");
+ var probe=Path.Combine(Path.GetDirectoryName(exe)!,".jcm-write-"+Guid.NewGuid().ToString("N"));using(File.Create(probe)){}File.Delete(probe);
  var dir=Path.Combine(Path.GetTempPath(),"JCM-update-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
  var staged=Path.Combine(dir,Asset);
  var expected=(await http.GetStringAsync(checksum)).Trim().Split(' ', '\t','\r','\n')[0];
@@ -46,7 +49,7 @@ internal sealed class Updater {
  if($p){if(-not $p.WaitForExit(60000)){throw 'Application did not close'}}
  Copy-Item -LiteralPath $staged -Destination $next -Force
  [IO.File]::Replace($next,$target,$backup,$true)
- try { Start-Process -FilePath $target -WorkingDirectory (Split-Path -Parent $target) -ErrorAction Stop }
+ try { $new=Start-Process -FilePath $target -WorkingDirectory (Split-Path -Parent $target) -PassThru -ErrorAction Stop; if($new.WaitForExit(15000) -and $new.ExitCode -ne 0){throw ('Updated application exited with code '+$new.ExitCode)} }
  catch { [IO.File]::Replace($backup,$target,$null,$true); Start-Process -FilePath $target; throw }
  } catch { Add-Content -LiteralPath ($staged+'.log') -Value $_.ToString(); Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show($_.ToString(),'Update failed') }
  ");

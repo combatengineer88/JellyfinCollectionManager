@@ -11,7 +11,8 @@ internal static class Program {
   ApplicationConfiguration.Initialize();
   if (Environment.GetCommandLineArgs().Contains("--classic")) { Application.Run(new Manager()); return; }
   var app = new System.Windows.Application();
-  app.Run(new ModernShell());
+  if (Environment.GetCommandLineArgs().Contains("--legacy-shell")) app.Run(new ModernShell());
+  else app.Run(new CollectionManager.V2.CollectionWindow());
  }
 }
 
